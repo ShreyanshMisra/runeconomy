@@ -517,10 +517,51 @@ def detect_kv_pressure(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def detect_cache_evictions(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    findings = []
+    previous_hits = {}
+    for block in result.get("load_blocks") or []:
+        if not isinstance(block, Mapping):
+            continue
+        targets = ((block.get("telemetry") or {}).get("server_metrics") or {}).get("targets") or {}
+        for name, target in targets.items():
+            if not isinstance(target, Mapping) or target.get("status") != "measured":
+                continue
+            key = (name, block.get("stage"), tuple(block.get("variants") or []), bool(block.get("warmup")))
+            hit_rate = target.get("prefix_cache_hit_rate_in_block")
+            prior = previous_hits.pop(key, None)
+            if isinstance(hit_rate, (int, float)) and 0 <= hit_rate <= 1:
+                previous_hits[key] = hit_rate
+                if prior is not None and prior - hit_rate >= 0.20:
+                    findings.append(_finding(
+                        trace_id=str(result.get("experiment_id", "result")), rule_id="serving.prefix_hit_rate_drop",
+                        affected=(f"{name}:{block.get('block')}",), title="Prefix cache hit rate fell",
+                        confidence="low", evidence_level="heuristic",
+                        summary=f"The block hit rate fell from {prior:.1%} to {hit_rate:.1%} at the same load stage.",
+                        template_id="serving.reduce_kv_pressure",
+                        supporting_metrics={"previous_hit_rate": prior, "current_hit_rate": hit_rate},
+                        parameters={"targets": [name]}, required_capabilities=("server_metrics", "task_evaluator"),
+                        reducible_ms=None, optimization_target="workflow_latency_ms",
+                        mechanism="Cache pressure and changes in request mix can both reduce hits. Check sampled eviction counters."))
+            rate = target.get("sampled_kv_evictions_per_second")
+            if not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+                continue
+            findings.append(_finding(
+                trace_id=str(result.get("experiment_id", "result")), rule_id="serving.kv_eviction_rate",
+                affected=(f"{name}:{block.get('block', block.get('index'))}",),
+                title="Sampled KV-cache evictions", confidence="high", evidence_level="observed",
+                summary=f"The server recorded {rate:.3g} sampled block evictions per second.",
+                template_id="serving.reduce_kv_pressure", supporting_metrics={"sampled_evictions_per_second": rate},
+                parameters={"targets": [name]}, required_capabilities=("server_metrics", "task_evaluator", "agent_process"),
+                reducible_ms=None, optimization_target="workflow_latency_ms",
+                mechanism="Evicting a reusable prefix can require prefill on a later request. The cost depends on subsequent reuse."))
+    return findings
+
+
 def diagnose_result(result: Mapping[str, Any]) -> dict[str, Any]:
     """Run result-level detectors and return an analyze-shaped report."""
 
-    findings = detect_kv_pressure(result)
+    findings = detect_kv_pressure(result) + detect_cache_evictions(result)
     return {
         "report_version": "0.2",
         "trace_id": str(result.get("experiment_id", "result")),

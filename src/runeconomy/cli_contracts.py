@@ -34,6 +34,8 @@ ID_PREFIX = "runeconomy.cli."
 # contract name -> current major version
 CONTRACTS: dict[str, int] = {
     "analyze": 1,
+    "audit": 1,
+    "quick-compare": 1,
     "import": 1,
     "convert": 1,
     "capture-vllm": 1,
@@ -59,6 +61,8 @@ CONTRACTS: dict[str, int] = {
 # command path (as typed) -> contracts its --json mode can print on stdout
 COMMAND_CONTRACTS: dict[str, tuple[str, ...]] = {
     "analyze": ("analyze",),
+    "audit": ("audit",),
+    "quick-compare": ("quick-compare",),
     "import": ("import",),
     "import-vllm-jsonl": ("convert",),
     "import-openinference": ("convert",),

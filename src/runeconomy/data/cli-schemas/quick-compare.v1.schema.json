@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "runeconomy.cli.quick-compare.v1",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string"
+    },
+    "finding_id": {
+      "type": "string"
+    },
+    "required_inputs": {
+      "type": "array"
+    },
+    "workspace": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "next_command": {
+      "type": "string"
+    },
+    "output_schema": {
+      "const": "runeconomy.cli.quick-compare.v1"
+    }
+  },
+  "required": [
+    "status",
+    "finding_id",
+    "required_inputs",
+    "workspace",
+    "next_command",
+    "output_schema"
+  ]
+}

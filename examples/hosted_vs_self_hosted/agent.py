@@ -495,7 +495,7 @@ def lookup_order(order_id: str) -> dict[str, Any]:
     return {"order_id": order_id, **record}
 
 
-def run_workflow(attempt: Attempt, arm: Arm) -> str:
+def run_workflow(attempt: Attempt, arm: Arm, max_tokens: int | None = None) -> str:
     task = json.loads(attempt.task_path.read_text(encoding="utf-8"))
     question = task.get("question")
     if not isinstance(question, str) or not question.strip():
@@ -524,7 +524,7 @@ def run_workflow(attempt: Attempt, arm: Arm) -> str:
                 **tool_schema,
             },
         ) as plan_span:
-            plan = arm.client.capture(_request(arm.requested_model, messages, 48))
+            plan = arm.client.capture(_request(arm.requested_model, messages, max_tokens or 48))
             _record_capture(plan_span, plan)
             for key, value in arm.identity(plan).items():
                 plan_span.set(key, value)
@@ -570,7 +570,7 @@ def run_workflow(attempt: Attempt, arm: Arm) -> str:
                 **tool_schema,
             },
         ) as answer_span:
-            answer = arm.client.capture(_request(arm.requested_model, messages, 24))
+            answer = arm.client.capture(_request(arm.requested_model, messages, max_tokens or 24))
             _record_capture(answer_span, answer)
             for key, value in arm.identity(answer).items():
                 answer_span.set(key, value)
@@ -585,12 +585,15 @@ def run_workflow(attempt: Attempt, arm: Arm) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--arm", choices=("hosted", "self-hosted"), required=True)
+    parser.add_argument("--max-tokens", type=int, help="pin the same generation budget for both calls")
     args = parser.parse_args()
+    if args.max_tokens is not None and args.max_tokens < 1:
+        parser.error("--max-tokens must be positive")
 
     with Attempt.from_environment() as attempt:
         arm = build_arm(args.arm)
         try:
-            result = run_workflow(attempt, arm)
+            result = run_workflow(attempt, arm, args.max_tokens)
         except ModelOutputFailure:
             attempt.model_output_failure(
                 stage="agent_output_contract", code="invalid_model_output"

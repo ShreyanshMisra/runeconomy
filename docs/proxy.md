@@ -36,6 +36,36 @@ summary. SIGTERM also drains the session. In the final `session_close` record,
 Check import capabilities and recapture if the missing data affects the
 comparison. Each session starts with a new file.
 
+## Audit a capture and prepare a comparison
+
+Run `runeconomy proxy --upstream "$VLLM_BASE_URL" --audit` and point your agent
+at the printed URL. Ctrl-C closes the session and writes `session.audit.html`.
+Use `--record PATH` to choose the capture file. To analyze an existing session:
+
+```bash
+runeconomy audit session.jsonl --output waste.html
+runeconomy quick-compare session.jsonl --expect 'OK' --output experiment
+runeconomy experiment plan experiment
+```
+
+Use a response criterion appropriate for your task in place of `OK`. The audit
+prints a command selecting the highest-ranked finding. It reports the number
+of calls contributing to each observed token total. Findings can overlap.
+For a modeled savings estimate supply your rates with `--input-usd-per-million`,
+`--cached-input-usd-per-million`, or `--output-usd-per-million`. Cache-reuse
+estimates use the difference between the uncached and cached rates.
+
+Quick compare prepares a local workspace. It can move volatile prefix metadata,
+canonicalize tools or generate an allowlist when the captured evidence supports
+the transformation. Review both requests before running. The command accepts
+`--doctor-report doctor.json`, `--chat-template FILE` (hashes the served template),
+`--backend-field model_revision=REVISION` and `--evaluator FILE` (a static
+evaluator definition). It reports each missing input and its flag. A stateful
+request or application change requires a full agent-process comparison.
+The generated manifest records where the replay fields came from. A single
+replayed request is suitable for checking the setup. Use fresh representative
+tasks and the planner for a workload-level claim.
+
 ## Import and validate a replay
 
 ```bash
@@ -229,3 +259,16 @@ RUNECONOMY_PROXY_REPLAY_CONTEXT=replay-context.json \
 Set `VLLM_API_KEY` in the environment if the server requires it. The test
 makes two inference calls and auxiliary read-only token and identity
 requests. It validates the generated workspace without running a benchmark.
+
+## Writing a capture from another language
+
+Write one UTF-8 JSON object per line using the [version 0.1 session schema](../src/runeconomy/data/proxy-session-0.1.schema.json). Start with a session header, append exchanges in observed order and finish with a close record containing the counters. Hash the original byte streams before redaction. Record missing measurements as null. Use explicit workflow IDs and dependency assertions when the application supplies them. The [JavaScript fixture](../examples/proxy_wire/emit.mjs) emits a complete synthetic exchange. Run it with Node and pass its output file to `runeconomy import`.
+
+| Wire observation | OpenTelemetry / OpenInference attribute |
+| --- | --- |
+| Model, input and output counts | `llm.model_name`, `llm.token_count.prompt`, `llm.token_count.completion` |
+| Cached input, cache creation and reasoning | `runeconomy.cached_input_tokens`, `runeconomy.cache_creation_input_tokens`, `runeconomy.reasoning_tokens` |
+| Explicit dependencies | `runeconomy.depends_on` |
+| Client-observed first token | `runeconomy.client_ttft_ms` |
+
+The proxy accepts Anthropic Messages on `/v1/messages`, including streams. It tracks cache creation and reads separately. Total input includes ordinary input plus both cache categories. Responses captures preserve the provider's reported reasoning count as a subset of output.

@@ -20,7 +20,8 @@
     }
   },
   "allOf": [
-    {"if": {"properties": {"kind": {"const": "study"}}}, "then": {"properties": {"verdict": {"const": "descriptive"}, "preregistered": {"const": false}}}},
+    {"if": {"properties": {"kind": {"const": "study"}, "preregistered": {"const": true}}}, "then": {"properties": {"verdict": {"not": {"const": "descriptive"}}}, "required": ["decisive_gate"]}},
+    {"if": {"properties": {"kind": {"const": "study"}, "preregistered": {"const": false}}}, "then": {"properties": {"verdict": {"const": "descriptive"}, "preregistered": {"const": false}}}},
     {"if": {"properties": {"kind": {"const": "proof"}}}, "then": {"properties": {"verdict": {"not": {"const": "descriptive"}}}, "required": ["intervention", "decisive_gate", "claim_boundary"]}}
   ]
 }

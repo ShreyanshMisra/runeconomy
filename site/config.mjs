@@ -7,7 +7,7 @@ if (!packageVersion) throw new Error("pyproject.toml does not declare a project 
 
 export const siteConfig = {
   name: "RunEconomy",
-  siteUrl: process.env.RUNECONOMY_SITE_URL || "https://runeconomy.vercel.app",
+  siteUrl: process.env.RUNECONOMY_SITE_URL || "https://runeconomy.com",
   repository: "https://github.com/ShreyanshMisra/runeconomy",
   pypi: "https://pypi.org/project/runeconomy/",
   // Used only when the GitHub release list cannot be read during the build.

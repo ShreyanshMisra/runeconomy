@@ -1,4 +1,4 @@
-# Check what your vLLM server can safely support.
+# Check serving capabilities before an experiment
 
 `runeconomy doctor` performs a read-only compatibility diagnosis before you run
 an experiment. It tells you which capabilities are supported, unsupported or
@@ -11,9 +11,14 @@ runeconomy doctor \
   --startup-timeout 600
 ```
 
-SGLang and OpenAI-compatible APIs use `--backend sglang` or
-`--backend openai_compat`, and their reports carry a unified capability table
-and graded identity. See [serving backends and identity grades](backends.md).
+For SGLang, pass its server root. For a hosted API, pass the documented API base URL including any `/v1` suffix. Save the report to reuse the discovery results with a capture.
+
+```bash
+runeconomy doctor --backend sglang --base-url "$SGLANG_BASE_URL" --json > doctor.json
+runeconomy doctor --backend openai_compat --base-url "$HOSTED_BASE_URL" --api-key-env HOSTED_API_KEY --json > hosted-doctor.json
+```
+
+The hosted probe lists models and leaves availability of generation routes unknown until a trial. The SGLang report includes server metadata and individually graded capabilities. [Serving backends and identity grades](backends.md).
 
 ## What doctor reads
 

@@ -93,3 +93,18 @@ document.querySelectorAll("[data-rail-controls]").forEach((controls) => {
     rail.scrollBy({ left: direction * 340, behavior: "smooth" });
   });
 });
+
+document.querySelector("#guide-search")?.addEventListener("input", (event) => {
+  const term = event.target.value.trim().toLowerCase();
+  let matches = 0;
+  for (const group of document.querySelectorAll("[data-guide-group]")) {
+    let visible = 0;
+    for (const row of group.querySelectorAll("li")) {
+      row.hidden = !row.textContent.toLowerCase().includes(term);
+      if (!row.hidden) visible++;
+    }
+    group.hidden = visible === 0;
+    matches += visible;
+  }
+  document.querySelector("#no-guides").hidden = matches > 0;
+});

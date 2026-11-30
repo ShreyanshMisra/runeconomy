@@ -104,7 +104,7 @@
         "sequence": {"type": "integer", "minimum": 1},
         "method": {"type": "string"},
         "path": {"type": "string", "pattern": "^[^?]*$"},
-        "route": {"enum": ["chat_completions", "completions", "responses"]},
+        "route": {"enum": ["chat_completions", "completions", "responses", "anthropic_messages"]},
         "received_unix_ns": {"type": "integer"},
         "outcome": {"enum": ["completed", "upstream_http_error", "upstream_unreachable", "upstream_interrupted", "client_disconnected"]},
         "error": {"type": ["string", "null"]},
@@ -193,6 +193,8 @@
                 "prompt_tokens": {"$ref": "#/$defs/nonneg_int_or_null"},
                 "completion_tokens": {"$ref": "#/$defs/nonneg_int_or_null"},
                 "cached_tokens": {"$ref": "#/$defs/nonneg_int_or_null"},
+                "cache_creation_input_tokens": {"$ref": "#/$defs/nonneg_int_or_null"},
+                "cache_read_input_tokens": {"$ref": "#/$defs/nonneg_int_or_null"},
                 "reasoning_tokens": {"$ref": "#/$defs/nonneg_int_or_null"}
               }
             },

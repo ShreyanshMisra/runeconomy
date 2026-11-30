@@ -405,9 +405,7 @@ class VLLMClient:
                 event_usage = event.get("usage")
                 if isinstance(event_usage, dict):
                     usage = event_usage
-                event_metrics = event.get("metrics")
-                if isinstance(event_metrics, dict):
-                    metrics = event_metrics
+                metrics.update(self._chat_metrics(event))
                 choices = event.get("choices")
                 if not isinstance(choices, list):
                     continue
@@ -469,6 +467,10 @@ class VLLMClient:
             output_digest=output_digest,
             output_text=text,
         )
+
+    def _chat_metrics(self, event: Mapping[str, Any]) -> dict:
+        values = event.get("metrics")
+        return dict(values) if isinstance(values, dict) else {}
 
     def reset_prefix_cache(self, *, reset_external: bool = False) -> None:
         suffix = "?reset_external=true" if reset_external else ""

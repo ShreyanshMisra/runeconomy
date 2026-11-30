@@ -1,8 +1,8 @@
 # Verified decision cards
 
 Each card restates one frozen RunEconomy decision record. Proof cards
-were preregistered and executed once. Study cards are descriptive and
-carry no verdict. Every number links back to its record and digest.
+were preregistered and executed once. Each study identifies its design.
+Every number links back to its record and digest.
 Latency is measured on successful workflows only, so a regression card
 can show lower latency for the attempts that still succeeded.
 
@@ -17,6 +17,7 @@ can show lower latency for the attempts that still succeeded.
 - **Environment:** vllm 0.34.0 on NVIDIA L40S
 - **Workload:** 200 pairs, closed_loop at concurrency 16
 - **Decisive gate:** `all_required_gates`. task success was non-inferior and successful-task latency superiority was established
+- Share the card as [SVG](https://runeconomy.com/assets/cards/proof-3.svg) or [PNG](https://runeconomy.com/assets/cards/proof-3.png).
 - **Record:** [`docs/proof-records/proof-3-decision.json`](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-3-decision.json) `sha256:b1eed0ec96a63d32c8b717d97553c73f33d170346fd92a6e208c38d2a8a2fd07`
 
 Claim boundary:
@@ -33,6 +34,7 @@ Claim boundary:
 - **Environment:** vllm 0.34.0 on NVIDIA L40S
 - **Workload:** 100 pairs, sequential at concurrency 1
 - **Decisive gate:** `candidate_minimum_task_success`. Required task_outcome gate 'candidate_minimum_task_success' failed: observed [0.43741157986647183,0.6401566470205877], threshold 0.8. Performance evidence is ineligible for a claim.
+- Share the card as [SVG](https://runeconomy.com/assets/cards/proof-4.svg) or [PNG](https://runeconomy.com/assets/cards/proof-4.png).
 - **Record:** [`docs/proof-records/proof-4-decision.json`](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-4-decision.json) `sha256:59ac25c5d43e4c2a79beb96ab701599890c0aadd65ee01303b47b5d56fa842ca`
 
 Claim boundary:
@@ -40,6 +42,12 @@ Claim boundary:
 - One model (Qwen/Qwen2.5-14B-Instruct at a pinned revision) on one vLLM 0.34.0 BF16 server.
 - One synthetic multi-step repository-lookup agent whose answers need repository evidence.
 - The regression shows that RunEconomy blocks a change that request benchmarks favor, it is not a claim about tool pruning in general.
+
+## Study 3 · Hosted vs self-hosted order lookups
+
+**Regression.** Hosted cost $0.251 per 1,000 successes and self-hosted cost $0.748.
+
+[Study design and results](https://runeconomy.com/study-3/) · [Record](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/study-3.json) · [SVG](https://runeconomy.com/assets/cards/study-3.svg) · [PNG](https://runeconomy.com/assets/cards/study-3.png)
 
 ## Descriptive studies
 

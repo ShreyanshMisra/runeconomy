@@ -264,6 +264,7 @@ def _summary(workspace: Path, record: Mapping[str, Any], record_digest: str, sta
         "frozen_at": record["frozen_at"],
         "design_completeness": record["design_completeness"],
         "planner_state": record["plan"]["state"],
+        **({"cost_model": record["cost_model"]} if "cost_model" in record else {}),
         "locks": {
             "manifest_sha256": record["locks"]["manifest"]["sha256"],
             "gates_sha256": record["locks"]["gates"]["sha256"],
@@ -390,6 +391,7 @@ def freeze_workspace(
         },
         "design_completeness": "complete" if planner_state == READY_STATE else "incomplete",
         "locks": locks,
+        **({"cost_model": plan["cost_model"]} if "cost_model" in plan else {}),
         "unlocked_inputs": _unlocked_inputs(manifest, mode, {item["path"] for item in additional}),
         "preregistration": preregistration,
         "plan": {

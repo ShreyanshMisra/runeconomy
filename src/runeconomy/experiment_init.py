@@ -6,6 +6,7 @@ import hashlib
 from copy import deepcopy
 from typing import Any, Mapping
 
+from .paired_inference import NEW_MIN_COMPLETED_RATE, NEW_TASK_SUCCESS_METHOD, PAIRED_METHODS
 from .experiments import ExperimentManifest, ExperimentValidationError
 
 
@@ -236,7 +237,10 @@ def _variant_requests(
     )
 
 
-def initialize_experiment(finding: Mapping[str, Any]) -> dict[str, Any]:
+def initialize_experiment(
+    finding: Mapping[str, Any], *, acceptance_overrides: Mapping[str, Any] | None = None,
+    planning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Return a validated manifest or an explicitly unresolved skeleton."""
 
     template_id = finding.get("experiment_template_id")
@@ -371,10 +375,26 @@ def initialize_experiment(finding: Mapping[str, Any]) -> dict[str, Any]:
     }
     # This is the boundary between a runnable artifact and a skeleton. Never
     # label the artifact runnable unless the normal manifest parser accepts it.
+    if parameters.get("replay_provenance"):
+        manifest["design"]["replay_provenance"] = deepcopy(parameters["replay_provenance"])
+    acceptance = manifest["acceptance"]
+    if not isinstance(acceptance, dict):
+        raise ExperimentValidationError("acceptance must be an object")
+    acceptance.setdefault("task_success_method", NEW_TASK_SUCCESS_METHOD)
+    acceptance.setdefault("min_completed_rate", NEW_MIN_COMPLETED_RATE)
+    acceptance.setdefault("max_task_success_regression", 0.05)
+    acceptance.update(acceptance_overrides or {})
     parsed = ExperimentManifest.from_dict(manifest)
-    if parsed.acceptance.task_success_method != "paired_exact":
+    if planning is not None:
+        from .planning import new_completion_rate
+
+        manifest["design"]["planning"] = deepcopy(dict(planning))
+        threshold = (acceptance_overrides or {}).get("min_completed_rate", parameters["acceptance"].get("min_completed_rate"))
+        # The finding generator emits exactly one paired case per repetition.
+        acceptance["min_completed_rate"] = new_completion_rate(planning, parsed.execution.repetitions, threshold)
+    if parsed.acceptance.task_success_method not in PAIRED_METHODS:
         raise ExperimentValidationError(
-            "generated experiments require acceptance.task_success_method='paired_exact'"
+            "generated experiments require paired_exact or paired_score_exact"
         )
     expected_target = finding.get("optimization_target")
     if (

@@ -50,6 +50,7 @@ def _workspace(root: Path, *, tasks: int = 40) -> Path:
         evaluator_path=root / "evaluator.py",
         order="alternating",
         seed=17,
+        task_success_method=None,  # Legacy workspace for the schema migration cases.
         max_task_success_regression=0.10,
         min_task_success_rate=0.80,
     )

@@ -37,8 +37,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://runeconomy.vercel.app/"
-Documentation = "https://runeconomy.vercel.app/start/"
+Homepage = "https://runeconomy.com/"
+Documentation = "https://runeconomy.com/start/"
 Repository = "https://github.com/ShreyanshMisra/runeconomy"
 Issues = "https://github.com/ShreyanshMisra/runeconomy/issues"
 

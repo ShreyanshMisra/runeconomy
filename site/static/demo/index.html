@@ -47,6 +47,13 @@ code { font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; overflo
 details { border-top: 1px solid #aeb4ba; padding: 9px 0; }
 summary { cursor: pointer; font-weight: 700; }
 summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
+@media (prefers-color-scheme: dark) {
+  body { color: #e6ebf0; background: #151b21; }
+  .qualification, thead th, .attempt .stable { background: #25303a; }
+  .attempt .metadata { background: #354351; }
+  .canonical-status, .decision-path span, figcaption { color: #bdc9d3; }
+  a { color: #94c8ff; }
+}
 @media (max-width: 700px) {
   main { width: min(100% - 20px, 1040px); margin-top: 18px; }
   .result-grid, .comparison, .quality-grid, .outcome-grid, .decision-path { grid-template-columns: 1fr; }
@@ -103,6 +110,7 @@ summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
   <ul class="later-checks"><li>Candidate absolute quality: Passed</li><li>Paired quality preservation: Failed</li><li>Conditional workflow latency: Favorable but not eligible</li></ul>
   <p class="recommendation"><strong>Recommended next step:</strong> Do not present this candidate as a verified latency improvement. Establish a more reliable baseline and test the intervention on a new, sufficiently powered held-out workload. The current 40-task workload has been consumed and cannot be reused as fresh evidence.</p>
 </section>
+
 
 <section aria-labelledby="details-heading">
   <h2 id="details-heading">Experiment Details</h2>

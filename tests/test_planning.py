@@ -93,6 +93,8 @@ def _agent_workspace(
         repetitions=repetitions,
         order="alternating",
         seed=17,
+        task_success_method="paired_exact",
+        min_completed_rate=1.0,
         max_task_success_regression=0.10,
         min_task_success_rate=0.80,
     )

@@ -17,7 +17,7 @@ SCHEMA = json.loads(files("runeconomy").joinpath("data/verification-card-0.1.sch
 class ScoreboardTests(unittest.TestCase):
     def test_cards_validate_and_match_their_records(self) -> None:
         cards = build_cards(RECORDS, ROOT)
-        self.assertEqual({card["id"] for card in cards}, {"proof-3", "proof-4", "study-1", "study-2"})
+        self.assertEqual({card["id"] for card in cards}, {"proof-3", "proof-4", "study-1", "study-2", "study-3"})
         for card in cards:
             jsonschema.validate(card, SCHEMA)
             record = json.loads((ROOT / card["record"]["path"]).read_text(encoding="utf-8"))
@@ -25,6 +25,10 @@ class ScoreboardTests(unittest.TestCase):
                 self.assertEqual(card["verdict"], record["decision"]["status"])
                 self.assertEqual(card["decisive_gate"], record["decision"]["decisive_gate"])
                 self.assertEqual(card["claim_boundary"], record["claim_boundary"])
+            elif card["id"] == "study-3":
+                self.assertTrue(card["preregistered"])
+                self.assertEqual(card["economics"], record["economics"])
+                self.assertEqual(card["verdict"], record["decision"]["status"])
             else:
                 self.assertEqual(card["verdict"], "descriptive")
                 self.assertFalse(card["preregistered"])

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "runeconomy.cli.audit.v1",
+  "type": "object",
+  "properties": {
+    "html_report": {
+      "type": "string"
+    },
+    "usage": {
+      "type": "object"
+    },
+    "findings": {
+      "type": "array"
+    },
+    "analyzed_calls": {
+      "type": "integer"
+    },
+    "next_command": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "output_schema": {
+      "const": "runeconomy.cli.audit.v1"
+    }
+  },
+  "required": [
+    "html_report",
+    "usage",
+    "findings",
+    "analyzed_calls",
+    "next_command",
+    "output_schema"
+  ]
+}

@@ -30,7 +30,7 @@ GAUGES = (
     "kv_cache_usage_ratio",
     "generation_throughput_tokens_per_s",
 )
-COUNTERS = ("preemptions_total", "prefix_cache_hits_total", "prefix_cache_queries_total")
+COUNTERS = ("sampled_kv_evictions_total", "preemptions_total", "prefix_cache_hits_total", "prefix_cache_queries_total")
 SERVER_TARGET = "server"
 
 Scrape = Callable[[], Mapping[str, Any] | None]
@@ -179,6 +179,8 @@ class ServerMetricsSampler:
             counters[f"{name}_delta"] = (
                 None if first is None or last is None or last < first else last - first
             )
+        elapsed = target.samples[-1][0] - target.samples[0][0]
+        evictions = counters.get("sampled_kv_evictions_total_delta")
         hits = counters.get("prefix_cache_hits_total_delta")
         queries = counters.get("prefix_cache_queries_total_delta")
         return {
@@ -188,6 +190,7 @@ class ServerMetricsSampler:
             "interval_seconds": self.interval_seconds,
             "gauges": gauges,
             "counters": counters,
+            "sampled_kv_evictions_per_second": evictions / elapsed if evictions is not None and elapsed > 0 else None,
             "prefix_cache_hit_rate_in_block": (
                 hits / queries if hits is not None and queries else None
             ),

@@ -136,7 +136,7 @@ Set `source` to `scenario` for hypothetical inputs. Use independent calibration
 evidence and its digest for a freeze-ready design. Never source these inputs
 from held-out outcomes.
 
-`paired_exact` remains the default. It combines one-sided Clopper–Pearson
+A manifest that omits the method uses `paired_exact`. It combines one-sided Clopper–Pearson
 bounds for the two discordant cell probabilities using Bonferroni. Its
 one-sided coverage is at least nominal, and the bound can be conservative.
 `paired_score_exact` uses an unconditional exact trinomial test ordered by the
@@ -147,6 +147,15 @@ discordance. Simulation tests check coverage at selected settings. Absolute
 success still uses the lower end of a two-sided 95% Clopper–Pearson interval
 for each arm. The static-only `point_estimate` method has no sampling-error
 control.
+
+Newly initialized experiments write `paired_score_exact` and a completion
+rate of `0.98` unless the design supplies explicit values. This permits zero
+incomplete attempts at 40 per arm and three at 180. Select explicit values
+with `--task-success-method` and `--min-completed-rate`. Supply a planning
+object with `experiment init --planning FILE` to size completion tolerance
+from a declared calibration failure model. An explicit completion rate takes
+precedence. Existing manifests that omit the completion threshold retain 1.0.
+Initialization reports the limiting gates before execution.
 
 Declare the method in `acceptance.task_success_method` before execution. For
 static replay, `paired_score_exact` requires manifest schema `0.2` or later.
@@ -308,7 +317,8 @@ Credentials are read only from the environment variable named by
 - `acceptance` defines the primary latency metric, task-success non-inferiority
   margin, minimum completion rate, minimum cached-token gain, and whether a
   statistically clear latency improvement is required.
-- `acceptance.task_success_method` defaults to `paired_exact`. It uses exact
+- Omitting `acceptance.task_success_method` in an existing manifest selects
+  `paired_exact`. This method uses exact
   binomial bounds on the two discordant paired-outcome probabilities with
   Bonferroni coverage. `point_estimate` remains available only for reproducing
   legacy decisions and should not support a public verification claim.

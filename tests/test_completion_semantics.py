@@ -275,15 +275,31 @@ class AgentManifestVersioningTests(unittest.TestCase):
         )
         return workspace
 
-    def test_default_workspace_keeps_schema_0_2_and_legacy_arguments(self) -> None:
+    def test_new_workspace_writes_defaults_and_legacy_manifest_still_loads(self) -> None:
         with TemporaryDirectory() as raw_directory:
             workspace = self._workspace(Path(raw_directory))
             manifest = json.loads((workspace / "manifest.json").read_text())
-            self.assertEqual(manifest["schema_version"], "0.2")
-            self.assertNotIn("task_success_method", manifest["acceptance"])
+            self.assertEqual(manifest["schema_version"], "0.3")
+            self.assertEqual(manifest["acceptance"]["task_success_method"], "paired_score_exact")
+            self.assertEqual(manifest["acceptance"]["min_completed_rate"], 0.98)
+            manifest["schema_version"] = "0.2"
+            del manifest["acceptance"]["task_success_method"]
+            del manifest["acceptance"]["min_completed_rate"]
             arguments = agent_run_arguments(manifest, workspace)
             self.assertEqual(arguments["task_success_method"], "paired_exact")
             self.assertIsNone(arguments["completion_policy"])
+            self.assertEqual(arguments["min_completed_rate"], 1.0)
+
+    def test_calibrated_completion_used_only_when_threshold_is_omitted(self) -> None:
+        planning = {"schema_version": "0.2", "completion_model": {
+            "source": "calibration", "infrastructure_failure_rate": 0.01,
+            "application_failure_rate": 0.0, "pass_probability": 0.95}}
+        for options, expected in (({}, 0.97), ({"min_completed_rate": 1.0}, 1.0)):
+            with TemporaryDirectory() as directory:
+                workspace = self._workspace(Path(directory), repetitions=100, planning=planning, **options)
+                manifest = json.loads((workspace / "manifest.json").read_text())
+                self.assertEqual(manifest["acceptance"]["min_completed_rate"], expected)
+                self.assertEqual(manifest["design"]["planning"], planning)
 
     def test_inputs_outside_the_workspace_are_referenced_relatively(self) -> None:
         # A shared or frozen workspace must not embed the local home path.

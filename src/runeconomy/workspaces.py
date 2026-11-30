@@ -23,7 +23,7 @@ from .execution import (
 )
 from .experiments import ExperimentManifest, ExperimentValidationError
 from .metric_gates import MetricGateError, parse_metric_gates
-from .paired_inference import PAIRED_EXACT, PAIRED_METHODS
+from .paired_inference import NEW_MIN_COMPLETED_RATE, NEW_TASK_SUCCESS_METHOD, PAIRED_EXACT, PAIRED_METHODS
 
 
 WORKSPACE_VERSION = "0.1"
@@ -93,6 +93,8 @@ def create_workspace_from_evidence(
     evidence_path: Path,
     output: Path,
     finding_id: str | None = None,
+    acceptance_overrides: Mapping[str, Any] | None = None,
+    planning: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     analysis = evidence.get("analysis")
     finding_source: Any = analysis if isinstance(analysis, Mapping) else evidence
@@ -133,7 +135,7 @@ def create_workspace_from_evidence(
                 "overlapping in-flight requests lacked X-RunEconomy-Workflow-Id or W3C "
                 "traceparent correlation; recapture with a unique workflow or trace ID"
             )
-    artifact = initialize_experiment(finding)
+    artifact = initialize_experiment(finding, acceptance_overrides=acceptance_overrides, planning=planning)
     unresolved = deepcopy(artifact.get("unresolved_fields", []))
     runnable = artifact.get("generation_status") != "unresolved"
     source = evidence.get("source", {})
@@ -208,6 +210,8 @@ def create_workspace_from_finding(
     source_path: Path,
     output: Path,
     finding_id: str | None = None,
+    acceptance_overrides: Mapping[str, Any] | None = None,
+    planning: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     evidence = {
         "artifact_type": "runeconomy.evidence_bundle",
@@ -225,6 +229,8 @@ def create_workspace_from_finding(
         evidence_path=source_path,
         output=output,
         finding_id=finding_id,
+        acceptance_overrides=acceptance_overrides,
+        planning=planning,
     )
 
 
@@ -256,12 +262,14 @@ def create_agent_workspace(
     evaluator_timeout_seconds: float = 30.0,
     max_task_success_regression: float = 0.05,
     min_task_success_rate: float = 0.8,
-    min_completed_rate: float = 1.0,
+    min_completed_rate: float | None = None,
+    planning: Mapping[str, Any] | None = None,
     optimization_target: str = "successful_workflow_latency",
     latency_semantics: str = "superiority",
     max_latency_regression_ms: float = 0.0,
     cost_ceiling_usd: float | None = None,
-    task_success_method: str | None = None,
+    cost_model: Mapping[str, Any] | None = None,
+    task_success_method: str | None = NEW_TASK_SUCCESS_METHOD,
     completion_policy: Mapping[str, Any] | None = None,
     identity_policy: Mapping[str, Any] | None = None,
     arrival_pattern: str | None = None,
@@ -298,7 +306,7 @@ def create_agent_workspace(
             "max_latency_regression_ms": max_latency_regression_ms,
             "max_task_success_regression": max_task_success_regression,
             "min_task_success_rate": min_task_success_rate,
-            "min_completed_rate": min_completed_rate,
+            "min_completed_rate": NEW_MIN_COMPLETED_RATE if min_completed_rate is None else min_completed_rate,
         },
         "cost_ceiling_usd": cost_ceiling_usd,
     }
@@ -318,6 +326,7 @@ def create_agent_workspace(
         (arrival_pattern not in (None, SEQUENTIAL))
         or load is not None
         or metric_gates is not None
+        or cost_model is not None
     ):
         manifest["schema_version"] = AGENT_MANIFEST_LOAD_VERSION
         if arrival_pattern is not None:
@@ -326,7 +335,15 @@ def create_agent_workspace(
             manifest["execution"]["load"] = dict(load)
         if metric_gates is not None:
             manifest["acceptance"]["metric_gates"] = [dict(gate) for gate in metric_gates]
+    if cost_model is not None:
+        manifest["cost_model"] = dict(cost_model)
     validate_agent_manifest(manifest, output)
+    if planning is not None:
+        from .planning import _agent_tasks, new_completion_rate
+
+        tasks, _ = _agent_tasks(manifest, output)
+        manifest["design"] = {"planning": deepcopy(dict(planning))}
+        manifest["acceptance"]["min_completed_rate"] = new_completion_rate(planning, tasks * repetitions, min_completed_rate)
     descriptor = {
         "artifact_type": "runeconomy.experiment_workspace",
         "workspace_version": WORKSPACE_VERSION,

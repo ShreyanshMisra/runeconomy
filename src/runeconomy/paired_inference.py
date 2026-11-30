@@ -60,7 +60,10 @@ from .binomial import (
 PAIRED_EXACT = "paired_exact"
 PAIRED_SCORE_EXACT = "paired_score_exact"
 POINT_ESTIMATE = "point_estimate"
+# Omitted fields in existing manifests retain their original interpretation.
 DEFAULT_TASK_SUCCESS_METHOD = PAIRED_EXACT
+NEW_TASK_SUCCESS_METHOD = PAIRED_SCORE_EXACT
+NEW_MIN_COMPLETED_RATE = 0.98
 PAIRED_METHODS = frozenset({PAIRED_EXACT, PAIRED_SCORE_EXACT})
 
 PAIRED_EXACT_LABEL = "exact marginal binomial bounds with Bonferroni coverage"
@@ -138,9 +141,9 @@ def _validate_margin(margin: float) -> float:
     if (
         isinstance(margin, bool)
         or not isinstance(margin, (int, float))
-        or not 0.0 <= float(margin) < 1.0
+        or not 0.0 <= float(margin) <= 1.0
     ):
-        raise PairedInferenceError("non-inferiority margin must be in [0, 1)")
+        raise PairedInferenceError("non-inferiority margin must be in [0, 1]")
     return float(margin)
 
 
@@ -428,6 +431,9 @@ def score_exact_p_value(
     """Exact unconditional p-value for ``H0: Delta <= delta0``."""
 
     _validate_counts(candidate_only, baseline_only, pairs)
+    if delta0 == -1.0:
+        # At the boundary the null puts all mass on baseline-only success.
+        return float(baseline_only == pairs)
     if not -1.0 < delta0 < 1.0:
         raise PairedInferenceError("delta0 must be in (-1, 1)")
     observed = tango_score(candidate_only, baseline_only, pairs, delta0)
@@ -464,6 +470,8 @@ def score_exact_critical_value(pairs: int, delta0: float, alpha: float) -> float
     if pairs <= 0:
         raise PairedInferenceError("pairs must be positive")
     alpha = _validate_alpha(alpha)
+    if delta0 == -1.0:
+        return math.inf  # All outcomes except the single possible null outcome reject.
     key = (pairs, float(delta0), alpha)
     if key in _CRITICAL_VALUES:
         return _CRITICAL_VALUES[key]
@@ -545,6 +553,8 @@ def score_exact_rejects(
     _validate_counts(candidate_only, baseline_only, pairs)
     delta0 = -_validate_margin(margin)
     alpha = _validate_alpha(alpha)
+    if delta0 == -1.0:
+        return baseline_only != pairs
     observed = tango_score(candidate_only, baseline_only, pairs, delta0)
     thresholds = _rejection_thresholds(pairs, delta0, observed)
     if (

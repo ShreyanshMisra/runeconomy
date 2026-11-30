@@ -43,7 +43,7 @@ it costs the experiment. Unknown is never treated as supported.
 | Capability | vLLM | SGLang | openai_compat |
 | --- | --- | --- | --- |
 | Chat Completions API | discovered | discovered | unknown: doctor never generates |
-| Responses API | discovered | unsupported by the adapter | unsupported by the adapter |
+| Responses API | discovered | unsupported by the adapter | replay supported, provider availability requires a trial |
 | Exact prompt tokens | render or `/tokenize` | `/tokenize` | **unsupported**: prompt tokens are count-only |
 | Cache telemetry | smoke capture | `--enable-cache-report` | provider-reported usage, when present |
 | Server timing | smoke capture | **unsupported**: the adapter reads none | **unsupported** |
@@ -203,17 +203,7 @@ always meant. Traces without these attributes import exactly as before.
 
 ## Boundaries
 
-- Sequential static replay on `sglang` and `openai_compat` is tested end to
-  end against local fake servers. Concurrent arrival patterns use the same
-  shared load executor as vLLM, but no end-to-end test covers them on these
-  kinds yet. An `openai_compat` load run measures the provider under your
-  load, not the provider's own concurrency.
-- The SGLang adapter reads no per-request server timing, and doctor never
-  invokes `/flush_cache`.
-- `openai_compat` covers Chat Completions only. Responses-only providers and
-  reasoning models that reject `max_tokens` need request fields set
-  accordingly in the manifest.
-- A manifest can declare one cost model for both variants and gate on cost
-  per 1,000 successful workflows. The hosted-versus-self-hosted example needs
-  different pricing models for its two arms and leaves cost unknown. See
-  [cost models and server telemetry](load-pairing-and-tail-gates.md#cost-models-and-server-telemetry).
+- Sequential and concurrent static replay on SGLang and hosted APIs are tested end to end against local servers. A hosted run measures the service under the caller's load. Internal provider concurrency remains unknown.
+- The SGLang adapter records first-token and queue timings when the server returns them in request metadata. Missing fields remain unknown.
+- Hosted replay supports Chat Completions and Responses. Configure the dialect and sampling fields for the chosen model. Reported reasoning tokens remain part of total output usage.
+- Declare shared pricing or separate `cost_model.baseline` and `cost_model.candidate` entries. [Study 3](study-3.md) uses provider token prices and an hourly GPU rate in one comparison. See [cost models and server telemetry](load-pairing-and-tail-gates.md#cost-models-and-server-telemetry).

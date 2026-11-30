@@ -136,11 +136,13 @@ class RequestMetrics:
     cost_usd: float | None = None
     gpu_time_ms: float | None = None
     client_ttft_ms: float | None = None
+    reasoning_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], path: str) -> "RequestMetrics":
         integer_fields: dict[str, int | None] = {}
-        for name in ("input_tokens", "output_tokens", "cached_input_tokens"):
+        for name in ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens", "cache_creation_input_tokens"):
             value = data.get(name)
             if value is None:
                 integer_fields[name] = None

@@ -41,9 +41,9 @@ zero and not an estimate.
 The hosted arm never calls `/tokenize`, render or metrics endpoints, and never
 sends vLLM-only parameters such as `cache_salt`. The test suite checks this.
 
-This example leaves cost unknown. Its hosted and self-hosted arms need
-different pricing models. A RunEconomy manifest declares one cost model
-for the experiment.
+Declare the hosted token prices under `cost_model.baseline` and the GPU reservation under
+`cost_model.candidate`. Record the source and effective date in each arm. The result
+reports spend across all measured workflows divided by successful workflows.
 
 ## Identity on each arm
 
@@ -120,7 +120,7 @@ export SELF_HOSTED_CHAT_TEMPLATE_DIGEST="sha256:<digest of the chat template>"
 
 Check the vLLM side first. `runeconomy doctor --base-url http://127.0.0.1:8000`
 reports the backend version and whether render or `/tokenize` is available.
-`doctor` is vLLM-only today, so don't point it at the hosted API.
+Check the hosted arm with `runeconomy doctor --backend openai_compat --base-url "$HOSTED_BASE_URL" --api-key-env HOSTED_API_KEY`.
 
 Then run the usual workspace workflow from the repository root:
 
@@ -269,3 +269,7 @@ It checks that:
 - a hosted outage is recorded as `infrastructure_failure`
 
 The fake servers don't run a model, and the test isn't a benchmark.
+
+## Study 3
+
+The [published held-out study](../../docs/study-3.md) used 12 calibration orders and 80 separate held-out orders. From this example directory, prepare a new local run with `python prepare_study.py /absolute/path/to/new-run --prices study-prices.json`. Configure the agent's environment for both arms and run the calibration workspace first, writing to `calibration/results`. Use `python prepare_study.py /absolute/path/to/new-run --freeze-heldout` to lock the design, then run the held-out workspace with `--require-frozen` into `heldout/results`. Export its aggregate record with `python summarize_study.py /absolute/path/to/new-run`. Provider rates and the service window belong to the specific execution.

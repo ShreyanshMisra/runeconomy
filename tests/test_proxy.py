@@ -27,7 +27,7 @@ from runeconomy.proxy import group_workflows, load_session
 
 
 FIRST = b'data: {"choices":[{"delta":{"content":"O"}}]}\r\n\r\n'
-SECOND = b'data: {"choices":[{"delta":{"content":"K"}}]}\n\n'
+SECOND = b'data: {"choices":[{"delta":{"content":"K"},"finish_reason":"stop"}]}\n\n'
 DONE = b"data: [DONE]\n\n"
 
 
@@ -76,7 +76,7 @@ class _Upstream(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         self.server.calls.append(self.path)
         if self.path == "/v1/models":
-            self._send({"data": [{"id": "test-model", "owned_by": "vllm"}]})
+            self._send({"data": [{"id": "test-model", "owned_by": "vllm", **self.server.identity_fields}]})
         elif self.path == "/version":
             self._send({"version": "test-vllm"})
         elif self.path == "/metrics":
@@ -91,6 +91,9 @@ class _Upstream(BaseHTTPRequestHandler):
         self.server.calls.append(self.path)
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         request = json.loads(raw)
+        if self.path == "/reset_prefix_cache":
+            self._send({"success": True})
+            return
         if self.path.endswith("/render"):
             # Exercise the chat /tokenize fallback.
             self._send({"error": "missing"}, status=404)
@@ -129,6 +132,7 @@ class _Upstream(BaseHTTPRequestHandler):
 @contextmanager
 def _upstream():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Upstream)
+    server.identity_fields = {}
     server.calls = []
     server.forwarded = []
     server.release_stream = threading.Event()
@@ -353,6 +357,66 @@ class ProxyTests(unittest.TestCase):
                 variants["baseline"]["request"]["messages"][1],
             )
 
+    def test_audit_to_quick_compare_through_cli(self):
+        with TemporaryDirectory() as directory, _upstream() as (server, upstream):
+            root = Path(directory)
+            record = root / "session with spaces.jsonl"
+            workspace = root / "experiment"
+            server.identity_fields = {
+                "model_revision": "rev", "tokenizer_revision": "tok",
+                "hardware": "fixture", "chat_template_digest": "sha256:" + "a" * 64,
+            }
+            with _capture(upstream, record, "--audit") as base, _connection(base) as connection:
+                for second in (1, 2):
+                    connection.request("POST", "/v1/chat/completions", json.dumps(_request(second)))
+                    connection.getresponse().read()
+            self.assertIn("Reusable prefix", record.with_suffix(".audit.html").read_text())
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(main(["audit", str(record), "--input-usd-per-million", "4",
+                                       "--cached-input-usd-per-million", "1", "--json"]), 0)
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(report["analyzed_calls"], 2)
+            first = report["findings"][0]
+            self.assertEqual(first["estimated_opportunity_usd"], first["estimated_reducible_tokens"] * 3e-6)
+            import shlex
+            args = [*shlex.split(report["next_command"])[1:], "--output", str(workspace), "--json"]
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(main(args), 1)
+            missing = json.loads(stdout.getvalue())["required_inputs"]
+            self.assertEqual(len(missing), 1)
+            self.assertIn("--expect", missing[0])
+            self.assertFalse(workspace.exists())
+
+            doctor = root / "doctor.json"
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                main(["doctor", "--base-url", upstream.removesuffix("/v1"), "--json"])
+            doctor.write_text(stdout.getvalue())
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main([*args, "--expect", "OK", "--doctor-report", str(doctor)]), 0)
+                self.assertEqual(main(["experiment", "validate", str(workspace), "--json"]), 0)
+            manifest = json.loads((workspace / "manifest.json").read_text())
+            self.assertEqual(manifest["acceptance"]["task_success_method"], "paired_score_exact")
+            self.assertEqual(manifest["acceptance"]["min_completed_rate"], 0.98)
+            self.assertIn("backend.model_revision", manifest["design"]["replay_provenance"]["doctor"])
+            self.assertIn("backend.tokenizer_revision", manifest["design"]["replay_provenance"]["observed"])
+            server.release_stream.set()
+            results = root / "results"
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main(["experiment", "run", str(workspace), "--output", str(results), "--json"]), 0)
+            replay = json.loads((results / "result.json").read_text())
+            for variant in ("baseline", "candidate"):
+                outcomes = replay["summary"]["variants"][variant]["outcomes"]
+                self.assertEqual(outcomes["completed_rate"], 1.0)
+                self.assertEqual(outcomes["task_success_rate"], 1.0)
+            bad = json.loads(doctor.read_text())
+            bad["endpoint_sha256"] = "another-server"
+            doctor.write_text(json.dumps(bad))
+            with redirect_stderr(StringIO()):
+                self.assertEqual(main([*args, "--expect", "OK", "--doctor-report", str(doctor)]), 2)
+
     def test_concurrent_header_correlated_requests_remain_distinct_workflows(self):
         with TemporaryDirectory() as directory, _upstream() as (server, upstream):
             root = Path(directory)
@@ -452,6 +516,14 @@ class ProxyTests(unittest.TestCase):
             session = load_session(record)
             self.assertEqual(session.exchanges[0]["outcome"], "upstream_interrupted")
             self.assertFalse(session.resolutions)
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(main(["audit", str(record), "--json"]), 0)
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(report["analyzed_calls"], 0)
+            self.assertEqual(report["exchange_count"], 1)
+            self.assertIsNone(report["usage"]["input_tokens"]["observed"])
+            self.assertIsNone(report["next_command"])
 
     def test_traceparent_groups_requests_without_asserting_dependencies(self):
         with TemporaryDirectory() as directory, _upstream() as (_server, upstream):

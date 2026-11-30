@@ -193,5 +193,83 @@
     "schema_version": "0.1",
     "title": "What a dynamic value at the start of a prompt prefix costs in vLLM prefix-cache reuse",
     "verdict": "descriptive"
+  },
+  {
+    "decisive_gate": "task_success_noninferiority",
+    "economics": {
+      "baseline": {
+        "attempts": 80,
+        "priced_workflows": 80,
+        "successful_workflows": 80,
+        "total_usd": 0.020065,
+        "usd_per_1k_successful_workflows": 0.2508125
+      },
+      "candidate": {
+        "attempts": 80,
+        "priced_workflows": 80,
+        "successful_workflows": 75,
+        "total_usd": 0.05613533597191667,
+        "usd_per_1k_successful_workflows": 0.7484711462922222
+      }
+    },
+    "evidence_grade": null,
+    "id": "study-3",
+    "kind": "study",
+    "preregistered": true,
+    "pricing": {
+      "arms": {
+        "baseline": {
+          "model": {
+            "kind": "per_token",
+            "schema_version": "0.1",
+            "source": "Modal billing rates, DeepSeek-V4.1-Flash-1017, 2026-11-30. Output and reasoning have the same rate.",
+            "usd_per_1m_cached_input_tokens": 0.005,
+            "usd_per_1m_input_tokens": 0.25,
+            "usd_per_1m_output_tokens": 1.0
+          },
+          "sha256": "sha256:417d54226c490a6433fca5c529044cc53ba9121b5d16ef6c818ba364ee215e4b"
+        },
+        "candidate": {
+          "model": {
+            "gpus_per_variant": 1,
+            "kind": "gpu_hourly",
+            "schema_version": "0.1",
+            "source": "Modal billing rates, A10G, 2026-11-30. Active GPU time at full utilization. Excludes idle reservation, CPU and memory.",
+            "usd_per_gpu_hour": 1.1
+          },
+          "sha256": "sha256:e6a82f49da0c8da8bb5e4785fd54d902d14821676d8721df618b89ff3f726fb8"
+        }
+      },
+      "model": {
+        "baseline": {
+          "kind": "per_token",
+          "schema_version": "0.1",
+          "source": "Modal billing rates, DeepSeek-V4.1-Flash-1017, 2026-11-30. Output and reasoning have the same rate.",
+          "usd_per_1m_cached_input_tokens": 0.005,
+          "usd_per_1m_input_tokens": 0.25,
+          "usd_per_1m_output_tokens": 1.0
+        },
+        "candidate": {
+          "gpus_per_variant": 1,
+          "kind": "gpu_hourly",
+          "schema_version": "0.1",
+          "source": "Modal billing rates, A10G, 2026-11-30. Active GPU time at full utilization. Excludes idle reservation, CPU and memory.",
+          "usd_per_gpu_hour": 1.1
+        },
+        "schema_version": "0.1"
+      },
+      "sha256": "sha256:01ed084e14d754dd561de8fcaf3e7b4a1331bce8da855cc257a7515bfd9d9e59"
+    },
+    "provider_window_utc": [
+      "2026-11-30T13:59:20+00:00",
+      "2026-11-30T14:06:41+00:00"
+    ],
+    "record": {
+      "path": "docs/proof-records/study-3.json",
+      "sha256": "sha256:a41c22c47e0d22ee6bea86aedfddf9450ecb834907cb0ce7f7fab9a1d0043c56"
+    },
+    "schema_version": "0.1",
+    "title": "Study 3 \u00b7 Hosted vs self-hosted order lookups",
+    "verdict": "regression"
   }
 ]

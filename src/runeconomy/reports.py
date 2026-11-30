@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from importlib.resources import files
@@ -160,14 +161,17 @@ def _preregistration_rows(result: Mapping[str, Any]) -> tuple[tuple[str, str], .
         if isinstance(source, Mapping) and isinstance(source.get("cost_model"), Mapping):
             cost = source["cost_model"]
     if cost is not None:
-        model = cost.get("model") if isinstance(cost.get("model"), Mapping) else {}
-        rows.append(
-            (
-                "Cost model",
-                f"{model.get('kind', 'unknown')} ({cost.get('sha256', 'unknown')})"
-                + (f"; source: {model['source']}" if model.get("source") else ""),
-            )
-        )
+        records = cost.get("arms") or {"shared": cost}
+        for arm, price in records.items():
+            model = price.get("model", {})
+            rows.append((f"{arm.title()} cost model", f"{model.get('kind')} · {model.get('source', 'source unspecified')} · {price.get('sha256')}"))
+    for arm, economics in (result.get("economics") or {}).items():
+        unit = economics.get("usd_per_1k_successful_workflows")
+        rows.append((f"{arm.title()} USD per 1,000 successful workflows",
+                     f"{unit:.6g}" if unit is not None else "Unknown"))
+        rows.append((f"{arm.title()} measured spend and successes",
+                     f"{economics.get('total_usd')} USD across {economics['priced_workflows']}/{economics['attempts']} priced workflows, "
+                     f"{economics['successful_workflows']} successful"))
     return tuple(rows)
 
 
@@ -1135,6 +1139,13 @@ code { font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; overflo
 details { border-top: 1px solid #aeb4ba; padding: 9px 0; }
 summary { cursor: pointer; font-weight: 700; }
 summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
+@media (prefers-color-scheme: dark) {
+  body { color: #e6ebf0; background: #151b21; }
+  .qualification, thead th, .attempt .stable { background: #25303a; }
+  .attempt .metadata { background: #354351; }
+  .canonical-status, .decision-path span, figcaption { color: #bdc9d3; }
+  a { color: #94c8ff; }
+}
 @media (max-width: 700px) {
   main { width: min(100% - 20px, 1040px); margin-top: 18px; }
   .result-grid, .comparison, .quality-grid, .outcome-grid, .decision-path { grid-template-columns: 1fr; }
@@ -1142,6 +1153,46 @@ summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
   .attempt { font-size: 11px; }
 }
 """
+
+
+def _observed_distributions(result: Mapping[str, Any]) -> str:
+    records = result.get("attempts") or result.get("trials") or []
+    sections = []
+    for arm in ("baseline", "candidate"):
+        rows = [r for r in records if r.get("variant") == arm and not r.get("warmup")]
+        if not rows:
+            continue
+        latencies = []
+        for row in rows:
+            value = row.get("workflow_latency_ms", row.get("total_latency_ms"))
+            if row.get("task_success") is True and isinstance(value, (float, int)) and math.isfinite(value):
+                latencies.append(value)
+        metrics = [r.get("metrics") or r for r in rows]
+        totals = []
+        for label, keys in (("Input", ("input_tokens",)), ("Cached input", ("cached_input_tokens", "cached_tokens")),
+                            ("Cache creation", ("cache_creation_input_tokens",)), ("Output", ("output_tokens",)),
+                            ("Reasoning within output", ("reasoning_tokens",))):
+            values = [next((r[k] for k in keys if r.get(k) is not None), None) for r in metrics]
+            known = [v for v in values if isinstance(v, int)]
+            if known:
+                totals.append(f"{label}: {sum(known):,} tokens from {len(known)}/{len(rows)} records")
+        detail = ""
+        if latencies:
+            ordered = sorted(latencies)
+            quantiles = [ordered[math.ceil(len(ordered) * q) - 1] for q in (0.5, 0.9, 0.95, 0.99)]
+            unit = "workflow" if result.get("attempts") else "request"
+            labels = ("p50", "p90", "p95", "p99")
+            longest = max(quantiles) or 1
+            bars = "".join(
+                f"<tr><th scope='row'>{label}</th><td><meter min='0' max='{longest}' value='{value}' "
+                f"aria-label='{label} latency'></meter></td><td>{value:,.1f} ms</td></tr>"
+                for label, value in zip(labels, quantiles)
+            )
+            detail = (f"<table><caption>Successful {unit} latency, n={len(ordered)}</caption>"
+                      f"<tbody>{bars}</tbody></table>")
+        if detail or totals:
+            sections.append(f"<h3>{arm.title()}</h3>" + detail + "<p>" + " · ".join(totals) + "</p>")
+    return "<section><h2>Observed latency and tokens</h2>" + "".join(sections) + "</section>" if sections else ""
 
 
 def render_experiment_html(result: Mapping[str, Any], *, descriptive_study: bool = False) -> str:
@@ -1171,6 +1222,7 @@ def render_experiment_html(result: Mapping[str, Any], *, descriptive_study: bool
 {_render_intervention(view)}
 {_render_results(view)}
 {_render_verdict(view)}
+{_observed_distributions(result)}
 {_render_experiment_details(view)}
 {_render_technical_details(view)}
 </main>

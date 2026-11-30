@@ -208,6 +208,14 @@ class ExactComputationTests(unittest.TestCase):
             )
             self.assertLessEqual(lower, (x - y) / n)
 
+    def test_full_margin_null_has_only_one_possible_outcome(self) -> None:
+        cells = dict(both_success=0.25, both_failure=0.25, candidate_only=0.25, baseline_only=0.25)
+        for losses, expected in ((3, 1.0), (2, 0.0)):
+            self.assertEqual(pi.score_exact_p_value(0, losses, 3, -1.0), expected)
+            self.assertEqual(pi.score_exact_rejects(0, losses, 3, 1.0), not expected)
+        power = pi.gate_power(pairs=3, method=pi.PAIRED_SCORE_EXACT, margin=1.0, cells=cells)
+        self.assertAlmostEqual(power["noninferiority"], 1.0 - 0.25**3)
+
     def test_statistics_report_method_and_preserve_outcome_counts(self) -> None:
         statistics = pi.paired_score_exact_statistics(
             {"both_success": 175, "both_failure": 1, "baseline_only": 2, "candidate_only": 2},

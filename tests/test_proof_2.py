@@ -176,6 +176,45 @@ class Proof2WorkloadTests(unittest.TestCase):
             self.assertTrue(json.loads(completed.stdout)["success"])
 
 
+class SnapshotPreflightTests(unittest.TestCase):
+    def test_worktree_edits_cannot_change_the_packaged_query(self) -> None:
+        from runeconomy.repository_snapshot import build_snapshot, verify_snapshot
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository = root / "checkout"
+            repository.mkdir()
+            for part in ("src/runeconomy", "scripts", "deploy", "examples"):
+                folder = repository / part
+                folder.mkdir(parents=True)
+                (folder / "example.py").write_text("# fixture\n")
+            source = repository / "deploy" / "example.py"
+            original = "def first(processes):\n    return processes.values()\n"
+            duplicate = original + "def second(processes):\n    return processes.values()\n"
+            source.write_text(original)
+            subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+            subprocess.run(["git", "add", "."], cwd=repository, check=True)
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                            "commit", "-qm", "workload"], cwd=repository, check=True)
+            source.write_text(duplicate)
+            snapshot = root / "repo"
+            digest = build_snapshot(repository, "HEAD", snapshot)
+            task = {"task_id": "shared", "family": "call_expression",
+                    "question": "Which function encloses the exact call expression 'processes.values()'?",
+                    "candidate_paths": ["deploy/example.py"], "snapshot_sha256": digest}
+            self.assertEqual(verify_snapshot(snapshot, [task]), digest)
+            self.assertEqual((snapshot / "deploy/example.py").read_text(), original)
+            (snapshot / "deploy/example.py").write_text(duplicate)
+            with self.assertRaisesRegex(ValueError, "file digest mismatch"):
+                verify_snapshot(snapshot, [task])
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                            "commit", "-qam", "drift"], cwd=repository, check=True)
+            broken = root / "drift"
+            task["snapshot_sha256"] = build_snapshot(repository, "HEAD", broken)
+            with self.assertRaisesRegex(ValueError, "expected one repository match, found 2"):
+                verify_snapshot(broken, [task])
+
+
 class Proof2ModalTests(unittest.TestCase):
     def test_runner_pins_intervention_and_separates_calibration_from_heldout(
         self,

@@ -31,29 +31,7 @@ Use `--backend sglang` for an SGLang root or `--backend openai_compat` for a
 provider API base URL. Follow the reported next action for capabilities
 required by the selected experiment mode.
 
-When the user wants to learn the workflow before supplying real evidence, use
-the installed deterministic tutorial:
-
-```bash
-runeconomy tutorial init ./runeconomy-tutorial
-runeconomy tutorial serve
-```
-
-Treat it as a product-plumbing check, never as real inference validation or a
-performance benchmark.
-
-When a RunEconomy command fails, record its `runeconomy.*` error code. If a
-maintainer needs diagnostic context, create a local support bundle:
-
-```bash
-runeconomy support-bundle experiment/ --output runeconomy-support.zip
-```
-
-Inspect every JSON member before sharing it. Bundle creation never authorizes
-uploading the archive, opening an issue, or sharing it publicly. Do not attach
-raw traces, private results, prompts, generated output, evaluator answers, or
-credentials alongside it. Read the privacy and troubleshooting references
-before handling a support artifact.
+For a local plumbing check, use `runeconomy tutorial init` and `runeconomy tutorial serve`. For diagnostics, create a local `runeconomy support-bundle` and inspect the redacted archive before sharing.
 
 ## Evidence-first workflow
 
@@ -87,37 +65,9 @@ runeconomy experiment init --mode agent-process \
   --output experiment/
 ```
 
-Locate the existing entry point and tracing and explain the smallest edit.
-Use a runner-only wrapper or guard the shared entry point. Adapt the function
-names below to the repository. The normal branch returns the existing CLI’s
-exit value. The runner branch assumes the agent returns text and its existing
-instrumentation flushes the trace to `RUNECONOMY_TRACE_PATH` before returning.
+Preserve the existing entry point and tracing. In the runner branch use `from runeconomy.agent import Attempt` and open `Attempt.from_environment()` as a context manager. Write the final output and flush real spans to `RUNECONOMY_TRACE_PATH` before calling `attempt.completed()`. The helper owns `RUNECONOMY_STATUS_PATH` and records unhandled application failures. See the [experiment contract](references/experiment-contract.md) for failure classification.
 
-```python
-import os
-
-def main():
-    if not os.environ.get("RUNECONOMY_STATUS_PATH"):
-        return run_agent_normal_cli()
-
-    from runeconomy.agent import Attempt
-
-    with Attempt.from_environment() as attempt:
-        result = run_agent(attempt.task_path)
-        attempt.output_path.write_text(result, encoding="utf-8")
-        attempt.completed()
-```
-
-A missing or invalid runner variable raises `AttemptEnvironmentError`. Let
-environment and lifecycle errors propagate. Call exactly one terminal method
-per attempt. Call `completed()` after writing its output and trace. A second
-terminal call raises
-`AttemptLifecycleError`. A clean exit with no call records
-`terminal_status_not_declared` and raises. The context manager also handles
-`SystemExit` and `KeyboardInterrupt`: when no status exists it attempts to
-record `application_failure` and propagates the original exception. Keep
-`stage` and `code` fixed and content-free (for example, `stage="tool_call"`
-and `code="timeout"`). Map only failures the application can identify.
+Use `runeconomy audit session.jsonl` for a captured session. Prepare the paired change with `runeconomy quick-compare session.jsonl --doctor-report doctor.json --output experiment/` and provide an evaluator suited to the task.
 
 Change a workspace only through `experiment patch`, never by editing
 `manifest.json`. Each patch is validated and recorded in `provenance.jsonl`:

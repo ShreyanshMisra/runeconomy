@@ -81,6 +81,7 @@ class LoadSpec:
     max_in_flight: int | None = None
     max_dispatch_lag_ms: float | None = None
     schedule_sha256: str | None = None
+    fleet_identity: Mapping[str, Mapping[str, str]] | None = None
 
     @property
     def open_loop(self) -> bool:
@@ -119,6 +120,7 @@ class LoadSpec:
         allowed = {
             "pairing",
             "serving_topology",
+            "fleet_identity",
             "block_units",
             "tail",
             "schedule_sha256",
@@ -168,6 +170,16 @@ class LoadSpec:
             if gate_level not in levels:
                 raise LoadSpecError(f"{location}.{gate} must be one of {multiple}")
 
+        fleet = value.get("fleet_identity")
+        if fleet is not None:
+            allowed_fields = {"router_policy", "prefill_decode_layout", "cache_tier", "adapter_revision"}
+            if not isinstance(fleet, Mapping) or set(fleet) != {"baseline", "candidate"}:
+                raise LoadSpecError(f"{location}.fleet_identity must identify both serving arms")
+            for fields in fleet.values():
+                if not isinstance(fields, Mapping) or not fields or set(fields) - allowed_fields or not all(
+                    isinstance(val, str) and val.strip() for val in fields.values()
+                ):
+                    raise LoadSpecError(f"{location}.fleet_identity has invalid deployment identity fields")
         topology = value.get("serving_topology", forced_topology)
         if forced_topology is not None and topology != forced_topology:
             raise LoadSpecError(
@@ -226,6 +238,7 @@ class LoadSpec:
             gate_level=gate_level,
             pairing=pairing,
             serving_topology=topology,
+            fleet_identity=fleet,
             block_units=block_units,
             tail=tail,
             max_in_flight=max_in_flight,
@@ -243,6 +256,7 @@ class LoadSpec:
         payload: dict[str, Any] = {
             "pairing": self.pairing,
             "serving_topology": self.serving_topology,
+            **({"fleet_identity": {k: dict(v) for k,v in self.fleet_identity.items()}} if self.fleet_identity else {}),
             "tail": self.tail,
         }
         if self.is_sweep:

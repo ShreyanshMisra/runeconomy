@@ -16,12 +16,9 @@ claude mcp add runeconomy -- runeconomy mcp
 }
 ```
 
-The server uses only the Python standard library. Each tool runs the matching
-CLI command with `--json` in a subprocess and returns that command's versioned
-output contract as `structuredContent` (see
-[JSON contracts](json-contracts-patch-freeze.md)). MCP and the CLI therefore
-behave identically. Agent and evaluator processes can never write into the
-protocol stream.
+Doctor, analyze, validate and plan call the same in-process Python operations as the CLI. Mutation and execution tools use isolated CLI subprocesses. Results use the versioned [JSON contracts](json-contracts-patch-freeze.md).
+
+Clients can list the audit and verification prompts. After workspace validation or result inspection, list and read the selected manifest or decision resource. For approved runs, send an MCP progress token to receive completed pair counts, joint evaluator successes and estimated time remaining.
 
 ## Tools
 
@@ -73,7 +70,7 @@ through the connected MCP tool so shell access cannot bypass approval.
 2. `patch_experiment` with `set` for `design.planning` and any gate changes
 3. `freeze_experiment` with `lock` naming the agent code
 4. `plan_experiment` to review power and the preregistration
-5. `run_experiment` with `require_frozen: true`, which returns an estimate;
+5. `run_experiment` with `require_frozen: true`, which returns an estimate
    after approval, call it again with the token
 6. `render_report` and `inspect_result`
 

@@ -154,6 +154,7 @@ INFERENCE_ROUTES: Mapping[str, str] = {
     "/v1/chat/completions": "chat_completions",
     "/v1/completions": "completions",
     "/v1/responses": "responses",
+    "/v1/messages": "anthropic_messages",
 }
 
 GROUPING_RUNECONOMY_HEADER = "runeconomy_header"

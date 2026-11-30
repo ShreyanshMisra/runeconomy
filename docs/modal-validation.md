@@ -86,3 +86,10 @@ Prefer restoring the Server minimum to zero. If the helper cannot do that:
 
 Stopping the App is a fallback because it is a stronger lifecycle operation
 than a temporary autoscaler override.
+
+For a dedicated scale-to-zero server capped at one container, the packaged helper can enforce a wall-clock window and check the operator's all-in hourly upper bound before opening it. Include CPU and memory in that rate. The default shutdown allowance is 120 seconds. The helper restores the original minimum after the command finishes, fails or times out.
+
+```bash
+python -m runeconomy.provisioners.modal --app YOUR_APP --ceiling-usd 2 \
+  --hourly-upper-usd 3 --duration-seconds 900 -- python run_local_check.py
+```

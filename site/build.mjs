@@ -26,6 +26,9 @@ const primaryNavigation = [
   { route: "start", label: "Start", key: "start" },
   { route: "doctor", label: "Doctor", key: "doctor" },
   { route: "agents", label: "Agents", key: "agents" },
+  { route: "proofs", label: "Proofs", key: "proofs" },
+  { route: "scoreboard", label: "Scoreboard", key: "scoreboard" },
+  { route: "guides", label: "Guides", key: "guides" },
 ];
 
 const referencePages = [
@@ -34,7 +37,7 @@ const referencePages = [
     source: "docs/proofs-and-studies.md",
     title: "Workflow latency and task success in Proofs 3 and 4",
     description: "Frozen experiments comparing online FP8 with BF16 and testing the effect of removing a search tool.",
-    active: "",
+    active: "proofs",
     kind: "reference",
   },
   {
@@ -172,18 +175,37 @@ const articlePages = resolvedArticles.map((article) => ({
   kind: article.primaryPage ? "primary" : "article",
 }));
 
-// The scoreboard is built from docs/scoreboard.md but stays unpublished until
-// the owner sets RUNECONOMY_PUBLISH_SCOREBOARD=1 for the production build.
-const scoreboardPages = process.env.RUNECONOMY_PUBLISH_SCOREBOARD === "1" ? [{
+const scoreboardPages = [{
+  route: "study-3",
+  source: "docs/study-3.md",
+  title: "Hosted vs self-hosted order lookups",
+  description: "Quality, latency and cost for 80 paired order lookups on hosted DeepSeek and self-hosted Qwen.",
+  active: "scoreboard",
+  kind: "reference",
+}, {
   route: "scoreboard",
   source: "docs/scoreboard.md",
   title: "Verified decision cards",
   description: "Frozen RunEconomy decision records, one card each, with verdicts, gates and claim boundaries.",
-  active: "start",
+  active: "scoreboard",
   kind: "reference",
-}] : [];
+}];
 
-const pages = [homePage, ...referencePages, ...scoreboardPages, ...articlePages];
+const guideGroups = {
+  "Connect your agent": {backends: "Serving backends", mcp: "Model Context Protocol", "github-action": "GitHub Action"},
+  "Understand a finding": {detectors: "Waste detectors", "detector-validation": "Detector validation"},
+  "Design an experiment": {evaluators: "Evaluators", "load-pairing-and-tail-gates": "Load, pairing and tail gates"},
+  "Read a result": {"decision-artifacts": "Decision artifacts"},
+};
+for (const [group, entries] of Object.entries(guideGroups)) {
+  for (const [route, title] of Object.entries(entries)) {
+    referencePages.push({route, title, source: `docs/${route}.md`, description: `${group} with RunEconomy.`,
+                         active: "guides", kind: "reference", group});
+  }
+}
+const guidesPage = {route: "guides", source: "site/content/guides.md", title: "Guides",
+                    description: "Search RunEconomy guides by topic.", active: "guides", kind: "guide"};
+const pages = [homePage, guidesPage, ...referencePages, ...scoreboardPages, ...articlePages];
 const routeBySource = new Map(pages.map((page) => [page.source.replace(/^docs\//, ""), `/${page.route}/`]));
 routeBySource.set("public-proof.md", "/proof/");
 routeBySource.set("doctor.md", "/doctor/");
@@ -444,18 +466,29 @@ await cp(skillDirectory, join(output, "skills", "latest"), { recursive: true });
 await cp(skillDirectory, join(output, "skills", siteConfig.currentVersion), { recursive: true });
 await writeFile(join(output, "skills", "latest", "SHA256SUMS"), `${skillChecksum}  SKILL.md\n`);
 await writeFile(join(output, "skills", siteConfig.currentVersion, "SHA256SUMS"), `${skillChecksum}  SKILL.md\n`);
-await writeFile(join(output, "llms.txt"), `# RunEconomy\n\n- Start: /start/\n- Evidence: /evidence/\n- Experiments: /experiments/\n- Connectors: /connectors/\n- Agent skill: /skills/latest/SKILL.md\n`);
+await writeFile(join(output, "llms.txt"), `# RunEconomy\n\n- Start: /start/\n- Guides: /guides/\n- Decision cards: /scoreboard/\n- Evidence: /evidence/\n- Experiments: /experiments/\n- Connectors: /connectors/\n- Agent skill: /skills/latest/SKILL.md\n`);
 const skillReferences = ["evidence-imports.md", "experiment-contract.md", "verdicts.md", "privacy.md", "troubleshooting.md"];
 const fullSkill = [skillSource, ...await Promise.all(skillReferences.map(async (name) => `\n\n${await readFile(join(skillDirectory, "references", name), "utf8")}`))].join("");
 await writeFile(join(output, "llms-full.txt"), fullSkill);
 await cp(join(siteDir, "assets", "thumbnails"), join(output, "assets", "thumbnails"), { recursive: true });
+await cp(join(siteDir, "assets", "cards"), join(output, "assets", "cards"), { recursive: true });
 await mkdir(join(output, "demo"), { recursive: true });
 await cp(join(siteDir, "static", "demo", "index.html"), join(output, "demo", "index.html"));
 
 for (const page of pages) {
   const markdown = await readFile(join(root, page.source), "utf8");
   const rendered = await marked.parse(rewriteLinks(markdown, page.source), { gfm: true });
-  const content = enhanceCodeBlocks(rendered);
+  let content = enhanceCodeBlocks(rendered);
+  if (page.route === "guides") {
+    content += '<label for="guide-search">Search guides</label> <input type="search" id="guide-search">';
+    const groups = [...Object.keys(guideGroups), "Getting started and reference"];
+    for (const group of groups) {
+      const entries = referencePages.filter((entry) => (entry.group || groups.at(-1)) === group);
+      content += `<section data-guide-group><h2>${group}</h2><ul>${entries.map((entry) =>
+        `<li><a href="/${entry.route}/">${entry.title}</a></li>`).join("")}</ul></section>`;
+    }
+    content += '<p id="no-guides" role="status" hidden>No matching guides.</p>';
+  }
   const directory = page.route ? join(output, page.route) : output;
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, "index.html"), layout(page, content));

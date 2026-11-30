@@ -1,0 +1,144 @@
+{
+  "arms": {
+    "baseline": {
+      "attempt_count": 80,
+      "evaluated_count": 80,
+      "status_counts": {
+        "completed": 80
+      },
+      "successful_latency_ms": {
+        "count": 80,
+        "maximum": 5326.435334,
+        "mean": 3136.7162338999997,
+        "median": 2902.29925,
+        "minimum": 1528.967125
+      },
+      "task_success_count": 80
+    },
+    "candidate": {
+      "attempt_count": 80,
+      "evaluated_count": 79,
+      "status_counts": {
+        "completed": 75,
+        "model_output_failure": 4,
+        "timeout": 1
+      },
+      "successful_latency_ms": {
+        "count": 75,
+        "maximum": 1988.010166,
+        "mean": 1378.3134466533334,
+        "median": 1367.927125,
+        "minimum": 1197.029042
+      },
+      "task_success_count": 75
+    }
+  },
+  "decision": {
+    "decisive_gate": "task_success_noninferiority",
+    "status": "regression"
+  },
+  "economics": {
+    "baseline": {
+      "attempts": 80,
+      "priced_workflows": 80,
+      "successful_workflows": 80,
+      "total_usd": 0.020065,
+      "usd_per_1k_successful_workflows": 0.2508125
+    },
+    "candidate": {
+      "attempts": 80,
+      "priced_workflows": 80,
+      "successful_workflows": 75,
+      "total_usd": 0.05613533597191667,
+      "usd_per_1k_successful_workflows": 0.7484711462922222
+    }
+  },
+  "paired_latency_ms": {
+    "candidate_minus_baseline_mean": -1751.51724896,
+    "confidence_interval": [
+      -1997.9348635823712,
+      -1505.0996343376287
+    ],
+    "confidence_level": 0.95,
+    "method": "paired Student-t interval",
+    "paired_count": 75
+  },
+  "preregistration": {
+    "design_completeness": "complete",
+    "frozen_at": "2026-11-30T13:58:19Z",
+    "record_sha256": "sha256:33e7d6c789edc92ed4c91380e9177f8258f63f9988e50c7911774878b3be56a0",
+    "status": "intact"
+  },
+  "pricing": {
+    "arms": {
+      "baseline": {
+        "model": {
+          "kind": "per_token",
+          "schema_version": "0.1",
+          "source": "Modal billing rates, DeepSeek-V4.1-Flash-1017, 2026-11-30. Output and reasoning have the same rate.",
+          "usd_per_1m_cached_input_tokens": 0.005,
+          "usd_per_1m_input_tokens": 0.25,
+          "usd_per_1m_output_tokens": 1.0
+        },
+        "sha256": "sha256:417d54226c490a6433fca5c529044cc53ba9121b5d16ef6c818ba364ee215e4b"
+      },
+      "candidate": {
+        "model": {
+          "gpus_per_variant": 1,
+          "kind": "gpu_hourly",
+          "schema_version": "0.1",
+          "source": "Modal billing rates, A10G, 2026-11-30. Active GPU time at full utilization. Excludes idle reservation, CPU and memory.",
+          "usd_per_gpu_hour": 1.1
+        },
+        "sha256": "sha256:e6a82f49da0c8da8bb5e4785fd54d902d14821676d8721df618b89ff3f726fb8"
+      }
+    },
+    "model": {
+      "baseline": {
+        "kind": "per_token",
+        "schema_version": "0.1",
+        "source": "Modal billing rates, DeepSeek-V4.1-Flash-1017, 2026-11-30. Output and reasoning have the same rate.",
+        "usd_per_1m_cached_input_tokens": 0.005,
+        "usd_per_1m_input_tokens": 0.25,
+        "usd_per_1m_output_tokens": 1.0
+      },
+      "candidate": {
+        "gpus_per_variant": 1,
+        "kind": "gpu_hourly",
+        "schema_version": "0.1",
+        "source": "Modal billing rates, A10G, 2026-11-30. Active GPU time at full utilization. Excludes idle reservation, CPU and memory.",
+        "usd_per_gpu_hour": 1.1
+      },
+      "schema_version": "0.1"
+    },
+    "sha256": "sha256:01ed084e14d754dd561de8fcaf3e7b4a1331bce8da855cc257a7515bfd9d9e59"
+  },
+  "private_result_sha256": "sha256:c40970380fdb1762bee68187a3064ba6c4cdfc1b8ff3de07f7c0de27731fda34",
+  "provider_window_utc": [
+    "2026-11-30T13:59:20+00:00",
+    "2026-11-30T14:06:41+00:00"
+  ],
+  "result_type": "runeconomy.hosted_migration_study",
+  "study": 3,
+  "task_success_inference": {
+    "candidate_minus_baseline_mean": -0.05063291139240506,
+    "confidence_interval": null,
+    "confidence_level": 0.95,
+    "interval_note": "this method reports a one-sided lower bound that inverts the exact test; no two-sided interval is preregistered",
+    "method": "exact unconditional non-inferiority test ordered by the Tango paired score",
+    "method_id": "paired_score_exact",
+    "noninferiority_alpha": 0.050000000000000044,
+    "noninferiority_margin": 0.05,
+    "noninferiority_p_value": 0.6389013279674379,
+    "one_sided_lower_bound": -0.1121286077696663,
+    "outcome_counts": {
+      "baseline_only": 4,
+      "both_failure": 0,
+      "both_success": 75,
+      "candidate_only": 0
+    },
+    "paired_count": 79,
+    "rejects_inferiority": false
+  },
+  "title": "Study 3 \u00b7 Hosted vs self-hosted order lookups"
+}

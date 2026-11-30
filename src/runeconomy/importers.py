@@ -769,6 +769,7 @@ def import_openinference(
                     "input_tokens": prompt_count,
                     "output_tokens": _integer(output_value),
                     "cached_input_tokens": _integer(cached_value),
+                    **{key: _integer(attributes[f"runeconomy.{key}"]) for key in ("reasoning_tokens", "cache_creation_input_tokens") if f"runeconomy.{key}" in attributes},
                     "ttft_ms": _float(server_ttft_value),
                     "client_ttft_ms": _float(
                         attributes.get("runeconomy.client_ttft_ms")
@@ -799,6 +800,10 @@ def import_openinference(
                 # Declared step role: identity stability is checked per role,
                 # so deliberate step-level model routing is not drift.
                 request_payload["step_role"] = step_role.strip()
+            for field in ("router_policy", "prefill_decode_layout", "cache_tier", "adapter_revision"):
+                value = attributes.get("runeconomy." + field)
+                if isinstance(value, str) and value.strip():
+                    request_payload[field] = value.strip()
             model_revision, _ = _consistent_first(
                 attributes,
                 "llm.model_revision",

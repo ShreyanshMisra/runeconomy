@@ -32,11 +32,13 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Iterable
+
+from .metric_gates import Observation
 
 
 COST_MODEL_SCHEMA_VERSION = "0.1"
-COST_MODEL_KINDS = ("gpu_hourly", "per_token")
+COST_MODEL_KINDS = ("gpu_hourly", "per_token", "request_rates")
 _GPU_FIELDS = {"schema_version", "kind", "usd_per_gpu_hour", "gpus_per_variant", "source"}
 _TOKEN_FIELDS = {
     "schema_version",
@@ -91,7 +93,24 @@ class CostModel:
     def economics(self, record: Mapping[str, Any]) -> dict[str, Any]:
         if self.kind == "gpu_hourly":
             return self._gpu_hourly(record)
+        if self.kind == "request_rates":
+            metrics = record.get("metrics") or {}
+            requests = metrics.get("request_usage") if "metrics" in record else [record]
+            costs = []
+            for request in requests or []:
+                field = self.payload["selector"]
+                key = request.get(field) or (request.get("response_model") if field == "model" else None)
+                rate = self.payload["rates"].get(key)
+                if rate is None:
+                    costs.append(None)
+                else:
+                    costs.append(CostModel("per_token", rate)._per_token(request)["cost_usd"])
+            return {"cost_usd": sum(costs) if costs and None not in costs else None,
+                    "gpu_time_ms": None, "cost_model_sha256": self.sha256, "attribution": "request_rates"}
         return self._per_token(record)
+
+    def price_record(self) -> dict[str, Any]:
+        return {"model": self.to_dict(), "sha256": self.sha256}
 
     def _gpu_hourly(self, record: Mapping[str, Any]) -> dict[str, Any]:
         duration = attempt_wall_time_ms(record)
@@ -102,7 +121,7 @@ class CostModel:
             if mean is None or mean <= 0:
                 duration = None
             else:
-                share = max(1.0, mean)
+                share = max(1.0, mean) * load.get("unit_step_count", 1)
         gpus = float(self.payload["gpus_per_variant"])
         gpu_time = None if duration is None else duration * gpus / share
         cost = (
@@ -123,19 +142,23 @@ class CostModel:
 
     def _per_token(self, record: Mapping[str, Any]) -> dict[str, Any]:
         tokens = attempt_tokens(record)
+        requests = (record.get("metrics") or {}).get("request_usage")
+        if requests is not None:
+            rows = [attempt_tokens(request) for request in requests]
+            for field in tokens:
+                counts = [row[field] for row in rows]
+                tokens[field] = sum(counts) if counts and None not in counts else None
         input_tokens, cached, output = tokens["input_tokens"], tokens["cached_tokens"], tokens["output_tokens"]
         cost: float | None = None
-        if input_tokens is not None and output is not None:
-            cached_price = self.payload.get("usd_per_1m_cached_input_tokens")
-            cached_count = cached or 0
-            if cached and cached_price is None:
-                cached_price = self.payload["usd_per_1m_input_tokens"]
-            uncached = max(0, input_tokens - cached_count)
-            cost = (
-                uncached * float(self.payload["usd_per_1m_input_tokens"])
-                + cached_count * float(cached_price or 0.0)
-                + output * float(self.payload["usd_per_1m_output_tokens"])
-            ) / 1_000_000.0
+        regular = float(self.payload["usd_per_1m_input_tokens"])
+        cached_price = self.payload.get("usd_per_1m_cached_input_tokens")
+        discounted = cached_price is not None and cached_price != regular
+        if (input_tokens is not None and output is not None
+                and (cached is None or cached <= input_tokens)
+                and (not discounted or cached is not None or input_tokens == 0)):
+            cache_adjustment = (cached or 0) * (float(cached_price) - regular) if discounted else 0.0
+            cost = (input_tokens * regular + cache_adjustment
+                    + output * float(self.payload["usd_per_1m_output_tokens"])) / 1_000_000
         return {
             "cost_usd": cost,
             "gpu_time_ms": None,
@@ -189,7 +212,47 @@ def attempt_tokens(record: Mapping[str, Any]) -> dict[str, int | None]:
     }
 
 
-def parse_cost_model(value: Any) -> CostModel | None:
+@dataclass(frozen=True)
+class ArmCostModel:
+    baseline: CostModel
+    candidate: CostModel
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": "0.1", "baseline": self.baseline.to_dict(), "candidate": self.candidate.to_dict()}
+
+    @property
+    def sha256(self) -> str:
+        return "sha256:" + hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def price_record(self) -> dict[str, Any]:
+        return {"model": self.to_dict(), "sha256": self.sha256,
+                "arms": {"baseline": self.baseline.price_record(), "candidate": self.candidate.price_record()}}
+
+    def __call__(self, record: Mapping[str, Any]) -> dict[str, Any]:
+        variant = record.get("variant")
+        if variant not in ("baseline", "candidate"):
+            raise CostModelError("per-arm pricing requires a baseline or candidate attempt")
+        model = self.baseline if variant == "baseline" else self.candidate
+        return {**model(record), "price_source": model.payload.get("source"), "variant": variant}
+
+
+def summarize_costs(observations: Iterable[Observation]) -> dict[str, Any]:
+    """Use the same workflow units and population as the cost gate, including failures."""
+    groups: dict[str, list[Observation]] = {"baseline": [], "candidate": []}
+    for attempt in observations:
+        groups[attempt.variant].append(attempt)
+    summary = {}
+    for arm, attempts in groups.items():
+        known = [attempt.cost_usd for attempt in attempts if attempt.cost_usd is not None]
+        successes = sum(attempt.success is True for attempt in attempts)
+        total = sum(known) if attempts and len(known) == len(attempts) else None
+        summary[arm] = {"attempts": len(attempts), "successful_workflows": successes,
+                        "priced_workflows": len(known), "total_usd": total,
+                        "usd_per_1k_successful_workflows": 1000 * total / successes if total is not None and successes else None}
+    return summary
+
+
+def parse_cost_model(value: Any) -> CostModel | ArmCostModel | None:
     """Validate a manifest ``cost_model`` declaration."""
 
     if value is None:
@@ -200,11 +263,29 @@ def parse_cost_model(value: Any) -> CostModel | None:
         raise CostModelError(
             f"cost_model.schema_version must be {COST_MODEL_SCHEMA_VERSION!r}"
         )
+    if "baseline" in value or "candidate" in value:
+        if set(value) != {"schema_version", "baseline", "candidate"}:
+            raise CostModelError("per-arm cost_model requires exactly baseline and candidate price models")
+        models = [parse_cost_model(value[arm]) for arm in ("baseline", "candidate")]
+        if not all(isinstance(model, CostModel) for model in models):
+            raise CostModelError("each arm must declare a single price model")
+        return ArmCostModel(*models)
     kind = value.get("kind")
     if kind not in COST_MODEL_KINDS:
-        raise CostModelError("cost_model.kind must be gpu_hourly or per_token")
+        raise CostModelError("cost_model.kind must be gpu_hourly, per_token or request_rates")
     if "source" in value and (not isinstance(value["source"], str) or not value["source"].strip()):
         raise CostModelError("cost_model.source must be a non-empty string when supplied")
+    if kind == "request_rates":
+        if set(value) - {"kind", "schema_version", "rates", "selector", "source"} or value.get("selector") not in ("step_role", "model"):
+            raise CostModelError("request_rates requires a model or step_role selector and a price table")
+        rates = value.get("rates")
+        if not isinstance(rates, Mapping) or not rates:
+            raise CostModelError("request_rates.rates must contain at least one named price")
+        for key, declaration in rates.items():
+            if not isinstance(key, str) or not key or not isinstance(declaration, Mapping) or declaration.get("kind") != "per_token":
+                raise CostModelError("each named request rate must be a per_token declaration")
+            parse_cost_model(declaration)
+        return CostModel(kind, dict(value))
     if kind == "gpu_hourly":
         unknown = set(value) - _GPU_FIELDS
         if unknown:

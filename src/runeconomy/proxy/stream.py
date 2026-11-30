@@ -8,6 +8,8 @@ the stream cannot establish is ``None``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import hashlib
 import json
 import math
@@ -189,6 +191,8 @@ class ResponseTelemetry:
     completion_tokens: int | None = None
     cached_tokens: int | None = None
     reasoning_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
     finish_reasons: list[str] = field(default_factory=list)
     invoked_tools: list[str] = field(default_factory=list)
     response_id: str | None = None
@@ -206,6 +210,8 @@ class ResponseTelemetry:
             "completion_tokens": self.completion_tokens,
             "cached_tokens": self.cached_tokens,
             "reasoning_tokens": self.reasoning_tokens,
+            **({} if self.cache_creation_input_tokens is None else {"cache_creation_input_tokens": self.cache_creation_input_tokens}),
+            **({} if self.cache_read_input_tokens is None else {"cache_read_input_tokens": self.cache_read_input_tokens}),
         }
 
 
@@ -245,6 +251,20 @@ def _absorb_chat_usage(target: ResponseTelemetry, usage: Any) -> None:
         if isinstance(completion_details, dict)
         else None
     )
+
+
+def _anthropic_usage(target: ResponseTelemetry, usage: Any) -> None:
+    if not isinstance(usage, Mapping):
+        return
+    if "input_tokens" in usage:
+        raw = _int(usage["input_tokens"])
+        target.cache_read_input_tokens = _int(usage.get("cache_read_input_tokens"))
+        target.cache_creation_input_tokens = _int(usage.get("cache_creation_input_tokens"))
+        target.cached_tokens = target.cache_read_input_tokens
+        if raw is not None:
+            target.prompt_tokens = raw + (target.cache_read_input_tokens or 0) + (target.cache_creation_input_tokens or 0)
+    if "output_tokens" in usage:
+        target.completion_tokens = _int(usage["output_tokens"])
 
 
 def _absorb_responses_usage(target: ResponseTelemetry, usage: Any) -> None:
@@ -443,7 +463,13 @@ def _analyze_json(
         payload.get("model") if isinstance(payload.get("model"), str) else None
     )
     _absorb_server_metrics(telemetry, payload)
-    if route == "responses":
+    if route == "anthropic_messages":
+        _anthropic_usage(telemetry, payload.get("usage"))
+        content = payload.get("content", [])
+        telemetry.invoked_tools = [block["name"] for block in content if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("name"), str)]
+        telemetry.finish_reasons = [payload["stop_reason"]] if payload.get("stop_reason") else []
+        telemetry.output_sha256 = _digest(content)
+    elif route == "responses":
         _absorb_responses_usage(telemetry, payload.get("usage"))
         telemetry.invoked_tools = _tool_names_from_response_output(payload.get("output"))
         status_value = payload.get("status")
@@ -483,6 +509,8 @@ def _analyze_stream(
     final_response: dict[str, Any] | None = None
     saw_done = False
     terminal_event: str | None = None
+    message = {}
+    blocks = {}
     for event in events:
         if event.data == "[DONE]":
             saw_done = True
@@ -494,6 +522,43 @@ def _analyze_stream(
             telemetry.parse_errors += 1
             continue
         if not isinstance(payload, dict):
+            continue
+        if route == "anthropic_messages":
+            kind = payload.get("type")
+            if kind == "message_start":
+                message = payload.get("message") or {}
+                telemetry.response_id = message.get("id")
+                telemetry.response_model = message.get("model")
+                _anthropic_usage(telemetry, message.get("usage"))
+            elif kind == "content_block_start":
+                block = payload.get("content_block") or {}
+                blocks[payload.get("index")] = dict(block)
+                if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+                    telemetry.invoked_tools.append(block["name"])
+            elif kind == "content_block_delta":
+                delta = payload.get("delta") or {}
+                block = blocks.get(payload.get("index"))
+                for field in ("text", "partial_json", "thinking", "signature"):
+                    if block is not None and isinstance(delta.get(field), str):
+                        block[field] = block.get(field, "") + delta[field]
+                        if delta[field] and field != "signature":
+                            telemetry.output_event_times_ns.append(event.arrived_ns)
+            elif kind == "content_block_stop":
+                block = blocks.get(payload.get("index"), {})
+                if "partial_json" in block:
+                    try:
+                        block["input"] = json.loads(block.pop("partial_json"))
+                    except ValueError:
+                        telemetry.parse_errors += 1
+            elif kind == "message_delta":
+                _anthropic_usage(telemetry, payload.get("usage"))
+                message.update(payload.get("delta") or {})
+                if message.get("stop_reason"):
+                    telemetry.finish_reasons = [message["stop_reason"]]
+            elif kind == "message_stop":
+                terminal_event = kind
+            elif kind == "error":
+                telemetry.stream_error = payload.get("error", payload)
             continue
         if route == "responses":
             event_type = payload.get("type")
@@ -527,6 +592,12 @@ def _analyze_stream(
             if output:
                 telemetry.output_event_times_ns.append(event.arrived_ns)
 
+    if route == "anthropic_messages":
+        content = list(blocks.values())
+        telemetry.assembled = {**message, "content": content}
+        telemetry.output_sha256 = _digest(content) if content else None
+        telemetry.terminal = "stream_error" if telemetry.stream_error is not None else terminal_event or "eof_without_terminal_event"
+        return
     if route == "responses":
         if final_response is not None:
             _absorb_responses_usage(telemetry, final_response.get("usage"))

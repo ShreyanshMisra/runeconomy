@@ -47,7 +47,8 @@ const requiredRoutes = [
   "/compare/", "/traces/", "/cli/", "/proxy/", "/troubleshooting/", "/alpha/",
   "/evidence/", "/connectors/", "/privacy/", "/compatibility/",
   "/articles/0-2-0a2/", "/articles/0-2-0a3/", "/articles/0-2-0/",
-  "/articles/0-2-1/",
+  "/articles/0-2-1/", "/guides/", "/scoreboard/", "/backends/", "/evaluators/", "/mcp/",
+  "/decision-artifacts/", "/detector-validation/", "/detectors/", "/github-action/", "/load-pairing-and-tail-gates/",
   "/articles/0-2-2/",
   "/articles/proof-2-fp8-near-miss/", "/demo/",
   "/articles/how-runeconomy-works/", "/getting-started/", "/skill/",
@@ -77,7 +78,7 @@ for (const file of files) {
   if (prose.includes(";")) failures.push(`${route}: semicolon in visible prose`);
   if (/\b(INVALID|VERIFIED|REGRESSION|INCONCLUSIVE)\b/.test(prose)) failures.push(`${route}: all-caps verdict`);
   if (/\bupcoming\b/i.test(html)) failures.push(`${route}: describes something as upcoming`);
-  if (/docs\/internal|artifacts\/|modal\.direct|\/Users\/|Authorization:\s*Bearer/i.test(html)) failures.push(`${route}: private path or endpoint marker`);
+  if (/docs\/internal|(?:^|[/"\s])artifacts\/|modal\.direct|\/Users\/|Authorization:\s*Bearer/i.test(html)) failures.push(`${route}: private path or endpoint marker`);
   if (/source-note|Repository source:/.test(html)) failures.push(`${route}: obsolete global source note`);
   if (/<(?:script|img)[^>]+src="https?:|<link(?![^>]*rel="canonical")[^>]+href="https?:/i.test(html)) failures.push(`${route}: remote runtime asset`);
   for (const match of html.matchAll(/<meta (?:property="og:image"|name="twitter:image") content="([^"]+)"/g)) {
@@ -93,7 +94,7 @@ for (const file of files) {
   const primary = html.match(/<nav class="primary-nav"[\s\S]*?<\/nav>/)?.[0];
   if (route !== "/demo/" && !route.includes("getting-started") && !route.includes("skill/") && !route.includes("how-it-works")) {
     const labels = [...(primary || "").matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map((match) => match[1]);
-    if (labels.join("|") !== "Home|Start|Doctor|Agents") failures.push(`${route}: primary navigation differs`);
+    if (labels.join("|") !== "Home|Start|Doctor|Agents|Proofs|Scoreboard|Guides") failures.push(`${route}: primary navigation differs`);
   }
   for (const match of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     const target = match[1].split("#", 1)[0];

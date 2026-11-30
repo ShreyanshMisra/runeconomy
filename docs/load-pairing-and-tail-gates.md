@@ -4,13 +4,10 @@ Status: design note · Contract versions: static manifest `0.4`, agent-process m
 
 This note is the normative spec for three things: how RunEconomy runs a paired
 experiment under concurrent load, how it pairs variants so that load stays
-balanced, and which statistics gate tail latency and unit economics. Everything
-here is prospective. Manifests at earlier versions keep `arrival_pattern:
+balanced, and which statistics gate tail latency and unit economics. Manifests at earlier versions keep `arrival_pattern:
 "sequential"` and their original gates, byte for byte.
 
-Out of scope here: the Prometheus `/metrics` scraper and the `cost_model`. The
-seams they attach to are defined in the "Interfaces for telemetry and cost"
-section below.
+The telemetry and cost sections describe how to attach server measurements and prices to the same trials.
 
 ## 1. What a load experiment estimates
 
@@ -107,8 +104,8 @@ units in the same order, until every population trial of the block has
 finished. Open-loop patterns keep generating arrivals instead. Fillers:
 
 - are marked `role: "load_filler"` in the artifact store and are never part
-  of the population, so no population trial is ever dropped;
-- are excluded by role, which is fixed before execution, never by outcome;
+  of the population, so no population trial is ever dropped
+- are excluded by role, which is fixed before execution, never by outcome
 - cost real compute, and the planner says so.
 
 The planner warns when `block_units < 4 × concurrency` with `tail: "drain"`,
@@ -175,8 +172,8 @@ Let `D` be the candidate-minus-baseline difference in the metric's "worse"
 direction (for goodput, baseline minus candidate). A two-sided 95% interval
 `[L, U]` for `D` gates:
 
-- `semantics: "superiority"`: pass iff `U < −margin`;
-- `semantics: "noninferiority"`: pass iff `U < margin`;
+- `semantics: "superiority"`: pass iff `U < −margin`
+- `semantics: "noninferiority"`: pass iff `U < margin`
 - regression iff `L > margin` (non-inferiority) or `L > 0` (superiority).
 
 `margin` is in metric units. `relative_margin` instead expresses it as a
@@ -200,12 +197,12 @@ upper bound of a two-sided 95% interval.
 
 ### 4.3 Methods
 
-**`quantile_order_statistic`** (workflow-level quantiles only; the default for
+**`quantile_order_statistic`** (workflow-level quantiles only, the default for
 them). Distribution-free, exact under iid sampling. For quantile `q` and
 sorted values `x(1) ≤ … ≤ x(n)`:
 
 - an upper bound at level `1 − a` is `x(k)` for the smallest `k` with
-  `P(Bin(n, q) ≤ k − 1) ≥ 1 − a`, and `+∞` if no `k ≤ n` qualifies;
+  `P(Bin(n, q) ≤ k − 1) ≥ 1 − a`, and `+∞` if no `k ≤ n` qualifies
 - a lower bound is `x(j)` for the largest `j` with `P(Bin(n, q) ≥ j) ≥ 1 − a`,
   and `−∞` if none qualifies.
 
@@ -293,8 +290,7 @@ rules.
 
 ## 6. Interfaces for telemetry and cost
 
-These seams are for the Prometheus scraper and the cost model. Neither is
-implemented here.
+The Prometheus scraper and pricing model use these interfaces.
 
 - **Server telemetry.** `run_experiment(..., observers=[...])` and
   `run_comparison(..., observers=[...])` accept `LoadObserver` objects.
@@ -363,3 +359,7 @@ Each trial gets the latest gauges from the server that served it
 (`server_telemetry`). Telemetry is descriptive. It never enters a gate or a
 verdict, and a failed scrape is recorded as unavailable rather than stopping
 the run.
+
+For mixed economics, put one complete price declaration under each of `cost_model.baseline` and `cost_model.candidate` and set the outer `schema_version` to `0.1`. Each price can name its source. Use `kind: request_rates` with `selector: model` or `selector: step_role` and a `rates` map of named per-token declarations to price individual calls. Missing attribution, or a missing cache split when cached input has a distinct rate, leaves the affected cost unknown. The result divides spend across all attempts, including failures, by successful workflow count. [Study 3](study-3.md) includes a worked example.
+
+For multi-server experiments, `execution.load.fleet_identity` accepts per-arm `baseline` and `candidate` dictionaries containing `router_policy`, `prefill_decode_layout`, `cache_tier` and `adapter_revision`. A trace exporter can independently report any of those fields as `runeconomy.*` span attributes.

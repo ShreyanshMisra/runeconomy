@@ -541,6 +541,7 @@ def discover_vllm_capabilities(
         pass
 
     model_ids: list[str] = []
+    model_identity: dict[str, str] = {}
     try:
         status, payload = _json_get(
             base_url,
@@ -552,6 +553,11 @@ def discover_vllm_capabilities(
         if status == 200 and isinstance(payload, Mapping):
             data = payload.get("data")
             if isinstance(data, list):
+                if len(data) == 1 and isinstance(data[0], Mapping):
+                    model_identity = {
+                        field: data[0][field] for field in ("model_revision", "chat_template_digest")
+                        if isinstance(data[0].get(field), str) and data[0][field].strip()
+                    }
                 model_ids = sorted(
                     item["id"]
                     for item in data
@@ -621,6 +627,8 @@ def discover_vllm_capabilities(
         backend="vllm",
         backend_version=version,
         model_ids=tuple(model_ids),
+        model_revision=model_identity.get("model_revision"),
+        chat_template_identity=model_identity.get("chat_template_digest"),
         responses=_with_guidance(
             _capability(paths, "/v1/responses", openapi=openapi_available),
             required=False,

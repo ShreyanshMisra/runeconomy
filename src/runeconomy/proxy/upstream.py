@@ -244,6 +244,9 @@ def probe_upstream(
             if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                 continue
             entry: dict[str, Any] = {"id": item["id"]}
+            for key in ("model_revision", "tokenizer_revision", "chat_template_digest", "hardware"):
+                if isinstance(item.get(key), str) and item[key].strip():
+                    entry[key] = item[key]
             if isinstance(item.get("root"), str):
                 entry["root"] = item["root"]
             if isinstance(item.get("max_model_len"), int):

@@ -120,7 +120,7 @@ export const articles = [
     slug: "doctor",
     route: "doctor",
     source: "docs/doctor.md",
-    title: "Diagnosing a vLLM deployment safely",
+    title: "Check your serving backend",
     description: "A read-only compatibility check for supported, unsupported and unknown capabilities.",
     type: "Guide",
     status: "Current guide",

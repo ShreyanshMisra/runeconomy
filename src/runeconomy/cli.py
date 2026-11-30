@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -16,7 +17,7 @@ from typing import Any
 
 from . import __version__
 from . import cli_contracts
-from .analysis import analyze_trace
+from .sdk import analyze_path, validate_path, inspect_backend, _load_json_object, _require_trusted_evaluators
 from .attempt_status import AttemptStatusError
 from .adapters import create_adapter, format_report as format_adapter_report
 from .backends import BackendProbeError, discover_vllm_capabilities
@@ -24,9 +25,10 @@ from .comparison import run_comparison
 from .evidence import import_evidence, load_evidence_bundle
 from .errors import ERROR_CODE_VERSION, classify_exception
 from .evaluators import EvaluatorInfrastructureError
+from .paired_inference import NEW_MIN_COMPLETED_RATE, NEW_TASK_SUCCESS_METHOD, PAIRED_METHODS
 from .experiment_init import initialize_experiment, select_finding
 from .cost_model import parse_cost_model
-from .freeze import freeze_workspace, require_intact_freeze, verify_freeze
+from .freeze import freeze_workspace, require_intact_freeze
 from .manifest_patch import (
     PatchOperation,
     load_patch_file,
@@ -34,7 +36,6 @@ from .manifest_patch import (
     patch_workspace,
 )
 from .experiments import (
-    ExperimentManifest,
     ExperimentValidationError,
     run_experiment,
 )
@@ -43,7 +44,7 @@ from .importers import (
     import_ledger_jsonl,
     import_vllm_jsonl,
 )
-from .models import Trace, TraceValidationError
+from .models import TraceValidationError
 from .planning import plan_experiment, worked_examples
 from .reports import (
     load_demo_result,
@@ -67,21 +68,8 @@ from .workspaces import (
     load_workspace,
     resolve_agent_manifest,
     resolve_static_manifest,
-    validate_experiment_artifact,
 )
 
-
-def _load_trace(path: Path) -> Trace:
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except OSError as exc:
-        raise TraceValidationError(f"cannot read {path}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise TraceValidationError(
-            f"{path}:{exc.lineno}:{exc.colno}: invalid JSON: {exc.msg}"
-        ) from exc
-    return Trace.from_dict(payload)
 
 
 def _format_human(report: dict[str, Any]) -> str:
@@ -159,10 +147,49 @@ def _convert_payload(args: argparse.Namespace, payload: Mapping[str, Any]) -> di
     }
 
 
+def _creation_plan(path: Path) -> dict:
+    plan = plan_experiment(path)
+    issues = [item["why"] for item in plan["issues"] if item["severity"] == "error"]
+    quality = plan.get("task_success") or {}
+    tolerance = (plan.get("completion") or {}).get("maximum_failed_or_incomplete_attempts_per_variant")
+    floor = quality.get("minimum_lower_bound")
+    paired = quality.get("paired_noninferiority", {})
+    minimum = paired.get("minimum_pairs_by_baseline_only_with_zero_candidate_only", {}).get("0")
+    sizing = plan.get("sample_size") or {}
+    powered = sizing.get("minimum_pairs_for_target_power")
+    source = (sizing.get("assumptions") or {}).get("source")
+    lines = []
+    if tolerance is not None:
+        lines.append(f"{plan['sample']['planned_pairs']} pairs; up to {tolerance} incomplete per arm. "
+                     f"Absolute success floor {floor:.0%}.")
+    if minimum is not None:
+        lines.append(f"The paired gate needs at least {minimum} pairs with perfect agreement.")
+    if powered is not None:
+        lines.append(f"Power target requires {powered} pairs ({source} assumptions).")
+    elif tolerance is not None:
+        lines.append("Supply calibration assumptions to estimate power.")
+    model = (plan.get("completion_model") or {}).get("expected_failure_model") or {}
+    if model.get("status") == "derived":
+        lines.append(f"Completion model ({model['source']}) allows {model['derived_max_noncompleted_attempts_per_variant']} per arm.")
+    return {
+        "state": plan["state"],
+        "planned_pairs": (plan.get("sample") or {}).get("planned_pairs"),
+        "maximum_incomplete_per_arm": tolerance,
+        "minimum_pairs_with_perfect_agreement": minimum,
+        "minimum_pairs_for_target_power": powered,
+        "power_assumptions_source": source,
+        "limiting_issues": issues,
+        "summary": " ".join([*lines, *issues]),
+    }
+
+
 def _init_json(
     args: argparse.Namespace, descriptor: Mapping[str, Any], *, output_kind: str = "workspace"
 ) -> bool:
+    planning = _creation_plan(args.output) if descriptor.get("generation_status", "runnable") == "runnable" else None
     if not _json_mode(args):
+        if planning:
+            print(planning["summary"])
         return False
     _emit(
         "experiment-init",
@@ -170,6 +197,7 @@ def _init_json(
             "mode": descriptor.get("mode", "static_request"),
             "output": str(args.output),
             "output_kind": output_kind,
+            "planning": planning,
             "generation_status": descriptor.get("generation_status", "runnable"),
             "unresolved_fields": list(descriptor.get("unresolved_fields") or []),
             "next_command": descriptor["next_command"],
@@ -177,13 +205,6 @@ def _init_json(
     )
     return True
 
-
-def _freeze_state(path: Path) -> dict[str, Any]:
-    try:
-        state = verify_freeze(path)
-    except ExperimentValidationError:
-        return {"status": "drifted", "record_sha256": None}
-    return {"status": state["status"], "record_sha256": state["record_sha256"]}
 
 
 def _metrics_observers(args: argparse.Namespace, client: Any = None) -> tuple[Any, ...]:
@@ -279,13 +300,32 @@ def _build_parser() -> argparse.ArgumentParser:
 
     proxy = subparsers.add_parser("proxy", help="capture OpenAI-compatible requests through a local proxy")
     proxy.add_argument("--upstream", required=True, help="upstream HTTP(S) URL, with or without /v1")
-    proxy_mode = proxy.add_mutually_exclusive_group(required=True)
+    proxy.add_argument("--audit", action="store_true", help="write a waste audit after recording (default capture: session.jsonl)")
+    proxy_mode = proxy.add_mutually_exclusive_group()
     proxy_mode.add_argument("--record", type=Path, help="path to a new JSONL session")
     proxy_mode.add_argument("--attempt", action="store_true", help="wrap an agent-process command after --")
     proxy.add_argument("--port", type=int, help="local listen port (default: 8767, use 0 for an available port)")
     proxy.add_argument("--token-resolution", choices=("background", "on_close", "off"), default="background")
     proxy.add_argument("--payload-capture", choices=("full", "digest_only"), default="full")
     proxy.add_argument("--redact", action="append", default=[], metavar="MODULE:FUNCTION", help="apply a trusted local body redaction hook")
+    audit = subparsers.add_parser("audit", help="summarize inference waste in a local capture")
+    audit.add_argument("session", type=Path)
+    audit.add_argument("--output", type=Path, help="HTML report (default: SESSION.audit.html)")
+    for kind in ("input", "cached-input", "output"):
+        audit.add_argument(f"--{kind}-usd-per-million", type=float)
+
+    quick = subparsers.add_parser("quick-compare", help="prepare a paired experiment from a captured finding")
+    quick.add_argument("session", type=Path)
+    quick.add_argument("--finding-id")
+    quick.add_argument("--output", type=Path, default=Path("experiment"))
+    quick.add_argument("--doctor-report", type=Path)
+    quick.add_argument("--backend-field", action="append", default=[], metavar="NAME=VALUE")
+    quick.add_argument("--chat-template", type=Path, help="hash the exact served template file")
+    quick.add_argument("--sampling", type=json.loads, help="JSON object of explicit sampling settings")
+    quick.add_argument("--repetitions", type=int)
+    evaluation = quick.add_mutually_exclusive_group()
+    evaluation.add_argument("--expect", help="full-match regular expression for a correct response")
+    evaluation.add_argument("--evaluator", type=Path, help="static evaluator definition JSON")
     proxy.add_argument("agent_command", nargs=argparse.REMAINDER, metavar="COMMAND")
 
     import_vllm = subparsers.add_parser(
@@ -454,7 +494,8 @@ def _build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--evaluator-timeout", type=float, default=30.0)
     compare.add_argument("--max-task-success-regression", type=float, default=0.05)
     compare.add_argument("--min-task-success-rate", type=float, default=0.8)
-    compare.add_argument("--min-completed-rate", type=float, default=1.0)
+    compare.add_argument("--task-success-method", choices=sorted(PAIRED_METHODS))
+    compare.add_argument("--min-completed-rate", type=float)
     compare.add_argument(
         "--optimization-target",
         choices=("successful-workflow-latency", "engine-change-latency"),
@@ -499,9 +540,12 @@ def _build_parser() -> argparse.ArgumentParser:
     initialize.add_argument("--seed", type=int, default=0)
     initialize.add_argument("--timeout", type=float, default=300.0)
     initialize.add_argument("--evaluator-timeout", type=float, default=30.0)
-    initialize.add_argument("--max-task-success-regression", type=float, default=0.05)
-    initialize.add_argument("--min-task-success-rate", type=float, default=0.8)
-    initialize.add_argument("--min-completed-rate", type=float, default=1.0)
+    initialize.add_argument("--max-task-success-regression", type=float)
+    initialize.add_argument("--min-task-success-rate", type=float)
+    initialize.add_argument("--cost-model", type=Path, help="shared or per-arm pricing JSON for an agent workspace")
+    initialize.add_argument("--planning", type=Path, help="planning assumptions JSON, including an optional calibrated completion model")
+    initialize.add_argument("--task-success-method", choices=sorted(PAIRED_METHODS))
+    initialize.add_argument("--min-completed-rate", type=float)
     initialize.add_argument(
         "--optimization-target",
         choices=("successful-workflow-latency", "engine-change-latency"),
@@ -582,6 +626,7 @@ def _build_parser() -> argparse.ArgumentParser:
     report.add_argument("result", type=Path)
     report.add_argument("--output", type=Path, required=True)
     report.add_argument("--format", choices=("markdown", "html"))
+    report.add_argument("--card", type=Path, help="also export an aggregate-only SVG or PNG decision card")
     report.add_argument("--open", action="store_true", help="open an HTML report in a browser")
 
     patch_command = experiment_commands.add_parser(
@@ -703,6 +748,8 @@ def _build_parser() -> argparse.ArgumentParser:
         run,
         report,
         proxy,
+        audit,
+        quick,
         ci_summary,
         patch_command,
         freeze_command,
@@ -711,20 +758,6 @@ def _build_parser() -> argparse.ArgumentParser:
         _add_json_flag(command_parser)
     return parser
 
-
-def _load_json_object(path: Path) -> dict[str, Any]:
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except OSError as exc:
-        raise ExperimentValidationError(f"cannot read {path}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise ExperimentValidationError(
-            f"{path}:{exc.lineno}:{exc.colno}: invalid JSON: {exc.msg}"
-        ) from exc
-    if not isinstance(payload, dict):
-        raise ExperimentValidationError(f"{path} must contain a JSON object")
-    return payload
 
 
 def _api_key(environment_name: str | None) -> str | None:
@@ -784,15 +817,6 @@ def _append_jsonl(path: Path, payload: Mapping[str, Any]) -> None:
     except OSError as exc:
         raise ExperimentValidationError(f"cannot append to {path}: {exc}") from exc
 
-
-def _require_trusted_evaluators(
-    manifest: ExperimentManifest, allow_exec_evaluators: bool
-) -> None:
-    if manifest.uses_executable_evaluators() and not allow_exec_evaluators:
-        raise ExperimentValidationError(
-            "manifest contains python or command evaluators that execute local code; "
-            "review the manifest and pass --allow-exec-evaluators to continue"
-        )
 
 
 def _format_capabilities(base_url: str, capabilities: Mapping[str, Any]) -> str:
@@ -1318,6 +1342,70 @@ def _format_cli_error(exc: Exception, args: argparse.Namespace) -> str:
     )
 
 
+def _capture_audit(path: Path, output: Path | None = None, **prices: float | None) -> dict:
+    from .audit import audit_session, write_audit_html
+
+    report = audit_session(path, **prices)
+    destination = output or path.with_suffix(".audit.html")
+    write_audit_html(destination, report, path)
+    return {**report, "html_report": str(destination)}
+
+
+def _print_audit(report: dict) -> None:
+    from .audit import audit_lines
+
+    print(f"Inference waste audit · {report['html_report']}")
+    print("\n".join(audit_lines(report)))
+
+
+def _quick_compare(args: argparse.Namespace) -> int:
+    from .audit import quick_compare
+
+    backend = {}
+    for pair in args.backend_field:
+        key, separator, value = pair.partition("=")
+        if not separator or not value or key not in {
+            "model_revision", "tokenizer_revision", "hardware", "chat_template_digest",
+            "backend_version", "block_size", "engine_config", "api_key_env",
+        }:
+            raise ExperimentValidationError("expected --backend-field NAME=VALUE for a backend identity field")
+        if key in {"block_size", "engine_config"}:
+            try:
+                value = json.loads(value)
+            except ValueError as exc:
+                raise ExperimentValidationError(f"{key} requires a JSON value") from exc
+        backend[key] = value
+    if args.chat_template:
+        try:
+            digest = "sha256:" + hashlib.sha256(args.chat_template.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise ExperimentValidationError(f"cannot read chat template: {exc}") from exc
+        if backend.get("chat_template_digest", digest) != digest:
+            raise ExperimentValidationError("supplied digest differs from --chat-template")
+        backend["chat_template_digest"] = digest
+    if args.sampling is not None and not isinstance(args.sampling, dict):
+        raise ExperimentValidationError("--sampling requires a JSON object")
+    if args.repetitions is not None and args.repetitions < 1:
+        raise ExperimentValidationError("--repetitions must be positive")
+    evaluator = _load_json_object(args.evaluator) if args.evaluator else None
+    if args.expect is not None:
+        evaluator = {"kind": "regex", "pattern": args.expect, "full_match": True}
+    result = quick_compare(args.session, args.output, finding_id=args.finding_id,
+                           doctor=_load_json_object(args.doctor_report) if args.doctor_report else None,
+                           backend=backend, evaluator=evaluator, sampling=args.sampling, repetitions=args.repetitions)
+    if result["status"] == "prepared":
+        result["planning"] = _creation_plan(args.output)
+    if _json_mode(args):
+        _emit("quick-compare", result)
+    else:
+        print("Prepared " + str(args.output) if result["workspace"] else "Comparison needs input")
+        print(*result["required_inputs"], sep="\n")
+        if result.get("planning"):
+            print(result["planning"]["summary"])
+        print(result["next_command"])
+    return 0 if result["workspace"] else 1
+
+
 def _run_capture_proxy(args: argparse.Namespace) -> int:
     from .proxy import (
         AttemptCaptureError,
@@ -1334,6 +1422,12 @@ def _run_capture_proxy(args: argparse.Namespace) -> int:
     if command and command[0] == "--":
         command = command[1:]
     try:
+        if args.audit and args.attempt:
+            raise ValueError("--audit applies to a recorded session")
+        if not args.record and not args.attempt:
+            if not args.audit:
+                raise ValueError("choose --record, --audit or --attempt")
+            args.record = Path("session.jsonl")
         if args.attempt and (not command or args.port is not None):
             raise ValueError("--attempt requires an agent command after -- and uses an available local port")
         if not args.attempt and command:
@@ -1398,10 +1492,16 @@ def _run_capture_proxy(args: argparse.Namespace) -> int:
             "token_resolution_incomplete_at_close", "record_errors",
         )
     )
+    audit_result = None
+    if args.audit:
+        audit_result = _capture_audit(args.record)
+        if not _json_mode(args):
+            _print_audit(audit_result)
     if _json_mode(args):
         _emit(
             "proxy",
             {
+                **({"audit": audit_result} if audit_result else {}),
                 "mode": "record",
                 "session": str(args.record),
                 "summary": dict(summary),
@@ -1430,6 +1530,16 @@ def _run_capture_proxy(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "audit":
+            report = _capture_audit(args.session, args.output, input_rate=args.input_usd_per_million,
+                                    cached_rate=args.cached_input_usd_per_million, output_rate=args.output_usd_per_million)
+            if _json_mode(args):
+                _emit("audit", report)
+            else:
+                _print_audit(report)
+            return 0
+        if args.command == "quick-compare":
+            return _quick_compare(args)
         if args.command == "proxy":
             return _run_capture_proxy(args)
 
@@ -1474,18 +1584,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "analyze":
-            raw = _load_json_object(args.trace) if args.trace.suffix == ".json" else None
-            if isinstance(raw, Mapping) and isinstance(raw.get("decision"), Mapping):
-                from .detectors import diagnose_result
-
-                # A RunEconomy result: run the result-level (server telemetry) detectors.
-                report = diagnose_result(raw)
-            else:
-                trace = Trace.from_dict(raw) if raw is not None else _load_trace(args.trace)
-                report = analyze_trace(
-                    trace,
-                    dependency_evidence=(raw or {}).get("dependency_evidence"),
-                )
+            report = analyze_path(args.trace)
             rendered = (
                 cli_contracts.render("analyze", report)
                 if args.format == "json"
@@ -1756,14 +1855,7 @@ def main(argv: list[str] | None = None) -> int:
                             "on_startup_retry": _startup_retry_notice,
                         }
                     )
-                if args.backend == "vllm":
-                    capabilities = discover_vllm_capabilities(
-                        args.base_url, **doctor_options
-                    ).to_dict()
-                else:
-                    capabilities = create_adapter(
-                        args.backend, args.base_url, **doctor_options
-                    ).discover()
+                capabilities = inspect_backend(args.backend, args.base_url, vllm_probe=discover_vllm_capabilities, **doctor_options)
             except (BackendProbeError, ExperimentValidationError) as exc:
                 payload = _doctor_error_payload(exc)
                 rendered = (
@@ -1795,6 +1887,13 @@ def main(argv: list[str] | None = None) -> int:
                 "starting paired agent comparison; partial traces and status files "
                 f"will be preserved under {artifacts_dir}"
             )
+            saved_gates = {}
+            if args.resume and (artifacts_dir / "design.json").is_file():
+                saved_gates = _load_json_object(artifacts_dir / "design.json").get("acceptance", {})
+            method = args.task_success_method or (saved_gates.get("task_success_method", "paired_exact") if args.resume else NEW_TASK_SUCCESS_METHOD)
+            threshold = args.min_completed_rate
+            if threshold is None:
+                threshold = saved_gates.get("min_completed_rate", NEW_MIN_COMPLETED_RATE)
             result = run_comparison(
                 baseline_command=args.baseline,
                 candidate_command=args.candidate,
@@ -1810,7 +1909,8 @@ def main(argv: list[str] | None = None) -> int:
                 evaluator_timeout_seconds=args.evaluator_timeout,
                 max_task_success_regression=args.max_task_success_regression,
                 min_task_success_rate=args.min_task_success_rate,
-                min_completed_rate=args.min_completed_rate,
+                min_completed_rate=threshold,
+                task_success_method=method,
                 optimization_target=args.optimization_target.replace("-", "_"),
                 latency_semantics=args.latency_semantics,
                 max_latency_regression_ms=args.max_latency_regression_ms,
@@ -1858,6 +1958,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise ExperimentValidationError(
                     f"cannot render experiment report: {exc}"
                 ) from exc
+            if args.card:
+                from .scoreboard import write_result_card
+                if args.card.resolve() in {args.result.resolve(), args.output.resolve()}:
+                    raise ExperimentValidationError("choose a separate path for the decision card")
+                write_result_card(args.card, result)
             _write_text(args.output, rendered)
             if _json_mode(args):
                 if args.open and report_format != "html":
@@ -1865,7 +1970,7 @@ def main(argv: list[str] | None = None) -> int:
                 opened = bool(args.open) and webbrowser.open(args.output.resolve().as_uri())
                 _emit(
                     "experiment-report",
-                    {"report": str(args.output), "format": report_format, "opened": opened},
+                    {"report": str(args.output), "format": report_format, "opened": opened, **({"card": str(args.card)} if args.card else {})},
                 )
                 return 0
             print(f"RunEconomy report · wrote experiment report to {args.output}")
@@ -1884,6 +1989,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.experiment_command == "init":
+            planning = _load_json_object(args.planning) if args.planning else None
             if args.mode == "agent-process":
                 if args.from_finding or args.from_evidence:
                     raise ExperimentValidationError(
@@ -1914,13 +2020,16 @@ def main(argv: list[str] | None = None) -> int:
                     seed=args.seed,
                     timeout_seconds=args.timeout,
                     evaluator_timeout_seconds=args.evaluator_timeout,
-                    max_task_success_regression=args.max_task_success_regression,
-                    min_task_success_rate=args.min_task_success_rate,
+                    max_task_success_regression=0.05 if args.max_task_success_regression is None else args.max_task_success_regression,
+                    min_task_success_rate=0.8 if args.min_task_success_rate is None else args.min_task_success_rate,
                     min_completed_rate=args.min_completed_rate,
+                    planning=planning,
+                    task_success_method=args.task_success_method or NEW_TASK_SUCCESS_METHOD,
                     optimization_target=args.optimization_target.replace("-", "_"),
                     latency_semantics=args.latency_semantics,
                     max_latency_regression_ms=args.max_latency_regression_ms,
                     cost_ceiling_usd=args.cost_ceiling_usd,
+                    cost_model=_load_json_object(args.cost_model) if args.cost_model else None,
                     identity_policy=(
                         None
                         if args.min_identity_grade is None
@@ -1936,6 +2045,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"What to do next: {descriptor['next_command']}")
                 return 0
 
+            acceptance_overrides = {
+                key: value for key, value in (
+                    ("min_completed_rate", args.min_completed_rate),
+                    ("max_task_success_regression", args.max_task_success_regression),
+                    ("min_task_success_rate", args.min_task_success_rate),
+                    ("task_success_method", args.task_success_method),
+                ) if value is not None
+            }
             if bool(args.from_finding) == bool(args.from_evidence):
                 raise ExperimentValidationError(
                     "static initialization requires exactly one of --from-evidence or --from-finding"
@@ -1947,6 +2064,8 @@ def main(argv: list[str] | None = None) -> int:
                     evidence_path=args.from_evidence,
                     output=args.output,
                     finding_id=args.finding_id,
+                    acceptance_overrides=acceptance_overrides,
+                    planning=planning,
                 )
                 if _init_json(args, descriptor):
                     return 0
@@ -1960,7 +2079,7 @@ def main(argv: list[str] | None = None) -> int:
             source = _load_json_object(args.from_finding)
             if args.output.suffix.lower() == ".json":
                 finding = select_finding(source, args.finding_id)
-                artifact = initialize_experiment(finding)
+                artifact = initialize_experiment(finding, acceptance_overrides=acceptance_overrides, planning=planning)
                 _write_json(args.output, artifact)
                 status = artifact.get("generation_status", "runnable")
                 if _init_json(
@@ -1982,6 +2101,8 @@ def main(argv: list[str] | None = None) -> int:
                 source_path=args.from_finding,
                 output=args.output,
                 finding_id=args.finding_id,
+                acceptance_overrides=acceptance_overrides,
+                planning=planning,
             )
             if _init_json(args, descriptor):
                 return 0
@@ -1993,18 +2114,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.experiment_command == "validate":
-            doctor_report = (
-                _load_json_object(args.doctor_report) if args.doctor_report else None
-            )
-            report = validate_experiment_artifact(
-                args.manifest, doctor_report=doctor_report
-            )
-            if report["runnable"] and report["mode"] == "static_request":
-                manifest = resolve_static_manifest(args.manifest)
-                _require_trusted_evaluators(manifest, args.allow_exec_evaluators)
+            report = validate_path(args.manifest, doctor_report=args.doctor_report, allow_exec_evaluators=args.allow_exec_evaluators)
             print(
                 cli_contracts.render(
-                    "experiment-validate", {**report, "freeze": _freeze_state(args.manifest)}
+                    "experiment-validate", report
                 )
                 if args.format == "json"
                 else _format_validation_report(report, args.manifest)

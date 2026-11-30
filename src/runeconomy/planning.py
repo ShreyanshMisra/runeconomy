@@ -18,6 +18,7 @@ from .completion_policy import (
 )
 from .comparison import agent_arrival_schedule
 from .execution import CLOSED_LOOP, DRAIN, SUSTAIN, LoadSpec
+from .cost_model import parse_cost_model
 from .experiments import (
     ExperimentManifest,
     ExperimentValidationError,
@@ -233,6 +234,9 @@ def _score_minimum_pairs(
     Found by doubling and bisection, then a short downward check for the
     sawtooth that exact tests show in ``n``.
     """
+
+    if margin == 0:
+        return None  # Agreement without any candidate-only wins cannot prove superiority.
 
     def passes(pairs: int) -> bool:
         return score_exact_rejects(0, baseline_only, pairs, margin, alpha=alpha)
@@ -705,6 +709,29 @@ def _powered_inputs(
                 "fixed_usd": float(fixed),
             }
     return result
+
+
+def new_completion_rate(planning: Mapping[str, Any], attempts: int, explicit: float | None) -> float:
+    """Apply a calibration failure model only while constructing a new contract."""
+    from .paired_inference import NEW_MIN_COMPLETED_RATE
+
+    issues = []
+    heldout = planning.get("heldout")
+    inputs = _powered_inputs(
+        planning, version=planning.get("schema_version"),
+        heldout_digest=heldout.get("artifact_sha256") if isinstance(heldout, Mapping) else None,
+        issues=issues,
+    )
+    if issues:
+        raise ExperimentValidationError("Invalid planning assumptions: " + " ".join(issue["why"] for issue in issues))
+    if explicit is not None:
+        return explicit
+    model = inputs.get("completion_model")
+    if model and model["source"] == "calibration":
+        failure_rate = min(1.0, model["infrastructure_failure_rate"] + model["application_failure_rate"])
+        allowed = completion_tolerance(attempts, failure_rate, model["pass_probability"])
+        return (attempts - allowed) / attempts
+    return NEW_MIN_COMPLETED_RATE
 
 
 def _completion_model_section(
@@ -1227,7 +1254,7 @@ def _agent_tasks(manifest: Mapping[str, Any], workspace: Path) -> tuple[int, boo
         raise ExperimentValidationError("agent dataset reference is unavailable")
     path = Path(dataset["path"])
     if not path.is_absolute():
-        path = workspace / path
+        path = (workspace / path).resolve()
     payload = _read_json(path)
     tasks = payload.get("tasks") if isinstance(payload, Mapping) else payload
     if not isinstance(tasks, list) or not tasks:
@@ -1342,7 +1369,7 @@ def _agent_task_list(manifest: Mapping[str, Any], workspace: Path) -> list[dict[
     assert isinstance(dataset, Mapping)
     path = Path(dataset["path"])
     if not path.is_absolute():
-        path = workspace / path
+        path = (workspace / path).resolve()
     payload = _read_json(path)
     tasks = payload.get("tasks") if isinstance(payload, Mapping) else payload
     return [dict(task) for task in tasks]
@@ -1505,7 +1532,8 @@ def _metric_gate_section(
             )
         if level == "ratio" and not (
             isinstance(cost_model, Mapping)
-            and (cost_model.get("kind") == "gpu_hourly" or gate.metric == "usd_per_1k_successful_workflows")
+            and (gate.metric == "usd_per_1k_successful_workflows" or cost_model.get("kind") == "gpu_hourly" or all(
+                (cost_model.get(arm) or {}).get("kind") == "gpu_hourly" for arm in ("baseline", "candidate")))
         ):
             # A declared gpu_hourly model prices every attempt from wall time, so
             # both ratio gates are computable. A per_token model prices cost but
@@ -2387,6 +2415,7 @@ def plan_experiment(path: Path) -> dict[str, Any]:
         "completion": completion,
         "completion_model": completion_model,
         "sample_size": sample_size,
+        **({"cost_model": parse_cost_model(raw_manifest["cost_model"]).price_record()} if raw_manifest.get("cost_model") else {}),
         "cost_estimate": cost_estimate,
         "preregistration": preregistration,
         "performance": {

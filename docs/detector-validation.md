@@ -30,7 +30,7 @@ measurement. A refutation is reported as a refutation.
 | `workflow.serialized_independent_steps` | two independent verification calls in sequence | the same calls concurrently | workflow latency decreases |
 | `models.step_overprovisioning` | every step on 14B | planning step routed to Qwen2.5-1.5B (declared step roles) | workflow latency decreases, success non-inferior |
 | `output.structured_step_inflation` | unconstrained planning that reasons before its JSON | schema-constrained planning | output tokens and workflow latency decrease |
-| `serving.kv_pressure` | 14B server with a 0.75 GPU-memory budget at 48 concurrent agents | the same model with a 0.92 budget | KV pressure detected on the baseline; p95 workflow latency decreases |
+| `serving.kv_pressure` | 14B server with a 0.75 GPU-memory budget at 48 concurrent agents | the same model with a 0.92 budget | KV pressure detected on the baseline, p95 workflow latency decreases |
 
 ## Results
 
@@ -42,11 +42,11 @@ predicted effect passed its paired gate.
 
 | Detector | Fired on baseline traces | Predicted effect | Measured (candidate − baseline) | Outcome |
 | --- | --- | --- | --- | --- |
-| `context.tool_output_carryover` | 39/40 | input tokens ↓ | mean input tokens 3,363 → 1,034 (−69%); successful-workflow latency −104 ms (paired SD 28 ms) | confirmed |
+| `context.tool_output_carryover` | 39/40 | input tokens ↓ | mean input tokens 3,363 → 1,034 (−69%), successful-workflow latency −104 ms (paired SD 28 ms) | confirmed |
 | `workflow.serialized_independent_steps` | 40/40 | latency ↓ | −385 ms (paired SD 20 ms) | confirmed |
-| `models.step_overprovisioning` | 40/40 | latency ↓, success non-inferior | −576 ms (paired SD 290 ms) with the planner step on Qwen2.5-1.5B; success 40/40 in both arms | confirmed |
-| `output.structured_step_inflation` | 14/40 | output tokens ↓ | mean output tokens 260 → 28; latency −9.07 s (paired SD 1.46 s) | confirmed |
-| `serving.kv_pressure` | yes (baseline server) | p95 latency ↓ | p95 successful-workflow latency 27.7 s → 10.8 s at 48 agents; p95 superiority gate passed | confirmed, see note |
+| `models.step_overprovisioning` | 40/40 | latency ↓, success non-inferior | −576 ms (paired SD 290 ms) with the planner step on Qwen2.5-1.5B, success 40/40 in both arms | confirmed |
+| `output.structured_step_inflation` | 14/40 | output tokens ↓ | mean output tokens 260 → 28, latency −9.07 s (paired SD 1.46 s) | confirmed |
+| `serving.kv_pressure` | yes (baseline server) | p95 latency ↓ | p95 successful-workflow latency 27.7 s → 10.8 s at 48 agents, p95 superiority gate passed | confirmed, see note |
 
 Result digests: carry-over `sha256:7963a791…`, serialization
 `sha256:d47661be…`, over-provisioning `sha256:cb5f674e…`, inflation

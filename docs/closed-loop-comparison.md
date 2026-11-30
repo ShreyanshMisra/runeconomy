@@ -351,7 +351,8 @@ conservative exact bound. This is the failure mode observed in the frozen
 
 Order is seeded and either randomized or alternating. Pairing uses
 `(task_id, repetition)`. Task success uses absolute Clopper-Pearson intervals
-and defaults to the conservative `paired_exact` non-inferiority bound. The default
+and new workspaces write the `paired_score_exact` non-inferiority method.
+Existing manifests with an omitted method use `paired_exact`. The default
 absolute-success gate requires the lower confidence bound to reach 80%. Change
 it only as a predeclared property of the workload.
 
@@ -438,3 +439,19 @@ The result reports workflow wall time, available critical-path time, inference,
 tool and retrieval span time, input/output/cached tokens, queue/prefill/decode
 timing, and cost or GPU time when the trace supplies them. Missing telemetry is
 null rather than estimated.
+
+## Framework entry points
+
+An instrumented application can wrap its existing graph or agent with `run_langgraph`, `run_openai_agents` or `run_pydantic_ai` from `runeconomy.integrations`. Install the framework in the agent's own environment. The wrapper reads the runner's task, awaits the framework, writes its text result and calls your trace exporter before marking the attempt complete. Supply a serializer with `read_output` for structured responses.
+
+```python
+await run_langgraph(
+    graph,
+    make_input=lambda task: {"messages": [("user", task["question"])]},
+    read_output=lambda state: state["messages"][-1].content,
+    flush_trace=write_attempt_otlp,
+    config={"callbacks": [trace_callback]},
+)
+```
+
+Use your application's actual tracing callback and a synchronous exporter that writes to the path it receives. Emit `runeconomy.depends_on` where the workflow passes one step's result to another. Each invocation covers one runner attempt.

@@ -11,6 +11,14 @@ task, which left each at 179 completed attempts out of 180. The contract we
 froze before the run required 100% completion, which meant it tolerated
 zero failures. We chose that threshold, and we're holding ourselves to it.
 
+The archived attempts identify the failed query as `processes.values()`.
+Across its five candidate files it occurred once at the dataset commit
+`0921c71` and three times at freeze commit `3159f74`, all in
+`deploy/modal_proof_2.py`. The runner copied the working tree. Both arms
+therefore failed the same uniqueness check before the answer step. The
+planning call was also constrained to echo the known query. This workload
+measured serving an explicitly constrained lookup.
+
 This is a methodology case study. It is not evidence that FP8 is safe or faster
 for any deployment, including this one.
 

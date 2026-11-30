@@ -10,7 +10,7 @@ Every number here is recomputed from result files by
 | Proof 4 | Search tool removed, 100 frozen held-out pairs | **regression** (target: regression) | [`proof-4-decision.json`](proof-records/proof-4-decision.json) |
 | Study 1 | FP8 vs BF16 at 1, 8 and 32 agents | descriptive | [`study-1.json`](proof-records/study-1.json) |
 | Study 2 | Dynamic value before vs after a stable prompt prefix | descriptive | [`study-2.json`](proof-records/study-2.json) |
-| Study 3 | Hosted frontier API vs self-hosted open weights | not run: needs a hosted API key | none |
+| [Study 3](study-3.md) | Hosted DeepSeek vs self-hosted Qwen | regression | [Aggregate record](proof-records/study-3.json) |
 
 Proofs 1 and 2 are unchanged. They are the history that led to the
 completion policy, the exact paired method, and the power planner.

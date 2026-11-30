@@ -41,6 +41,8 @@ from typing import Any
 
 import modal
 
+from runeconomy.repository_snapshot import verify_bundle
+
 
 APP_NAME = "runeconomy-phase-7"
 VLLM_VERSION = "0.34.0"
@@ -199,7 +201,7 @@ def _warm_and_reset(name: str, spec: dict[str, Any], port: int) -> dict[str, Any
 
     client = VLLMClient(f"http://127.0.0.1:{port}", api_dialect="chat_completions", timeout_seconds=180)
     schemas = {
-        "lab_search_plan": {"type": "object", "properties": {"query": {"type": "string", "enum": ["OK"]}},
+        "lab_search_plan": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 240}},
                             "required": ["query"], "additionalProperties": False},
         "lab_answer": {"type": "object", "properties": {"answer": {"type": "string", "enum": ["OK", "NO"]}},
                        "required": ["answer"], "additionalProperties": False},
@@ -269,6 +271,7 @@ def run_bundle(bundle_archive: bytes, only: list[str] | None = None) -> bytes:
     with tarfile.open(fileobj=io.BytesIO(bundle_archive), mode="r:gz") as archive:
         archive.extractall(root, filter="data")
     bundle = root / "bundle"
+    verify_bundle(bundle, only)
     plan = json.loads((bundle / "plan.json").read_text(encoding="utf-8"))
     results = bundle / "results"
     results.mkdir(exist_ok=True)
@@ -374,10 +377,16 @@ def main(bundle: str, output: str, authorize_usd: float, only: str = "") -> None
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         archive.add(source, arcname="bundle")
     print(f"RunEconomy Phase 7 · bundle {len(buffer.getvalue()) / 1e6:.1f} MB · worst case ${ceiling:.2f}")
+    selected = [item for item in only.split(",") if item] or None
+    # Inspect the exact archive sent to Modal, even if source files change during packaging.
+    with tempfile.TemporaryDirectory() as temporary:
+        with tarfile.open(fileobj=io.BytesIO(buffer.getvalue()), mode="r:gz") as archive:
+            archive.extractall(temporary, filter="data")
+        verify_bundle(Path(temporary) / "bundle", selected)
     preflight = preflight_flags.remote()
     if preflight["missing"]:
         raise SystemExit(f"vLLM {VLLM_VERSION} does not accept {', '.join(preflight['missing'])}; no GPU was started")
     print(f"RunEconomy Phase 7 · vLLM {VLLM_VERSION} accepts every server flag")
-    archive_bytes = run_bundle.remote(buffer.getvalue(), [item for item in only.split(",") if item] or None)
+    archive_bytes = run_bundle.remote(buffer.getvalue(), selected)
     destination.write_bytes(archive_bytes)
     print(f"RunEconomy Phase 7 · wrote {destination} (sha256:{hashlib.sha256(archive_bytes).hexdigest()})")

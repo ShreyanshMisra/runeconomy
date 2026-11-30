@@ -3,8 +3,8 @@
 This covers hosted providers and gateways (OpenAI, Fireworks, Together,
 Baseten, Modal, llm-d and AIBrix gateways, and similar). The base URL is the
 API base exactly as the provider documents it for the OpenAI SDK, which
-usually ends in ``/v1``. The adapter posts to ``{base}/chat/completions`` and
-lists ``{base}/models``. It calls nothing else.
+usually ends in ``/v1``. The adapter posts to the selected Chat Completions or
+Responses route and lists ``{base}/models`` for discovery.
 
 What such an API can show is limited, and the adapter records only that:
 
@@ -50,7 +50,7 @@ OPENAI_COMPAT_PROFILE = AdapterProfile(
     kind="openai_compat",
     label="OpenAI-compatible API",
     identity_grade=PROVIDER_DECLARED,
-    api_dialects=frozenset({"chat_completions"}),
+    api_dialects=frozenset({"chat_completions", "responses"}),
     cache_isolation_modes=frozenset({"shared"}),
     supports_reset_external=False,
     exact_prompt_tokens=False,
@@ -72,6 +72,7 @@ class ProviderCapturedResponse(CapturedResponse):
     fingerprint is never stored, only its digest.
     """
 
+    reasoning_tokens: int | None = None
     response_model: str | None = None
     provider_fingerprint_sha256: str | None = None
 
@@ -137,10 +138,11 @@ class OpenAICompatAdapter:
         undisclosed_fields: tuple[str, ...] = DEFAULT_UNDISCLOSED,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
-        if api_dialect != "chat_completions":
+        if api_dialect not in self.profile.api_dialects:
             raise CapabilityUnavailableError(
-                "the openai_compat adapter replays the chat_completions dialect only"
+                "unsupported openai_compat API dialect"
             )
+        self.api_dialect = api_dialect
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
@@ -185,7 +187,7 @@ class OpenAICompatAdapter:
             entries=(
                 CapabilityEntry("chat_completions", "unknown", not_probed),
                 CapabilityEntry(
-                    "responses", "unsupported", "the openai_compat adapter replays Chat Completions only"
+                    "responses", "unknown", not_probed
                 ),
                 CapabilityEntry(
                     "exact_prompt_tokens",
@@ -258,7 +260,7 @@ class OpenAICompatAdapter:
             "Run one smoke capture to confirm Chat Completions streaming and whether usage reports cached tokens.",
         ]
         legacy = {
-            "responses": Capability("unsupported", "the openai_compat adapter replays Chat Completions only"),
+            "responses": Capability("unknown", not_probed),
             "chat_completions": Capability("unknown", not_probed),
             "responses_render": Capability("unsupported", "no render endpoint on an OpenAI-compatible API"),
             "chat_completions_render": Capability(
@@ -300,13 +302,13 @@ class OpenAICompatAdapter:
             raise CapabilityUnavailableError("the openai_compat adapter does not support cache_salt")
         payload = dict(request_body)
         payload["stream"] = True
-        options = payload.get("stream_options")
-        options = dict(options) if isinstance(options, Mapping) else {}
-        options["include_usage"] = True
-        payload["stream_options"] = options
+        responses = self.api_dialect == "responses"
+        route = "responses" if responses else "chat/completions"
+        if not responses:
+            payload["stream_options"] = {**(payload.get("stream_options") or {}), "include_usage": True}
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         request = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
+            f"{self.base_url}/{route}",
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",
@@ -327,6 +329,31 @@ class OpenAICompatAdapter:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
                 for event in _events(response):
                     now = self._clock()
+                    if responses:
+                        kind = event.get("type")
+                        if kind in {"response.output_text.delta", "response.function_call_arguments.delta"}:
+                            delta = event.get("delta")
+                            if isinstance(delta, str) and delta:
+                                if first_output is None:
+                                    first_output = now
+                                if kind == "response.output_text.delta":
+                                    pieces.append(delta)
+                                deltas.append({"type": kind, "delta": delta})
+                        elif kind in {"error", "response.failed"}:
+                            raise BackendRequestError("provider reported a failed Responses request")
+                        elif kind in {"response.completed", "response.incomplete"}:
+                            final = event.get("response")
+                            if not isinstance(final, Mapping):
+                                raise BackendRequestError("terminal Responses event omitted its response")
+                            finish_reason = "stop" if kind == "response.completed" else "length"
+                            model = final.get("model")
+                            response_id = final.get("id")
+                            usage = final.get("usage") or {}
+                            ended = now
+                            if not pieces:
+                                pieces.extend(part["text"] for item in final.get("output", [])
+                                              for part in item.get("content", []) if part.get("type") == "output_text" and isinstance(part.get("text"), str))
+                        continue
                     if isinstance(event.get("id"), str):
                         response_id = event["id"]
                     if isinstance(event.get("model"), str):
@@ -364,13 +391,15 @@ class OpenAICompatAdapter:
             raise BackendRequestError(
                 "the OpenAI-compatible stream ended without a finish_reason"
             )
-        details = usage.get("prompt_tokens_details")
+        details = usage.get("input_tokens_details" if responses else "prompt_tokens_details")
+        output_details = usage.get("output_tokens_details" if responses else "completion_tokens_details") or {}
         details = details if isinstance(details, dict) else {}
         canonical = json.dumps(deltas, sort_keys=True, separators=(",", ":"))
         return ProviderCapturedResponse(
             prompt_token_ids=None,  # type: ignore[arg-type]
-            input_tokens=_int(usage.get("prompt_tokens")),
-            output_tokens=_int(usage.get("completion_tokens")),
+            input_tokens=_int(usage.get("input_tokens" if responses else "prompt_tokens")),
+            output_tokens=_int(usage.get("output_tokens" if responses else "completion_tokens")),
+            reasoning_tokens=_int(output_details.get("reasoning_tokens")),
             cached_tokens=_int(details.get("cached_tokens")),
             client_ttft_ms=None if first_output is None else (first_output - started) * 1000,
             total_latency_ms=((ended if ended is not None else self._clock()) - started) * 1000,

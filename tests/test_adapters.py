@@ -298,7 +298,7 @@ class SGLangAdapterTests(_ServerCase):
                 "responses": "unsupported",
                 "exact_prompt_tokens": "supported",
                 "cache_telemetry": "supported",
-                "server_timing": "unsupported",
+                "server_timing": "unknown",
                 "cache_reset": "supported",
                 "cache_salt": "unsupported",
                 "model_identity": "supported",

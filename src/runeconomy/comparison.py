@@ -19,6 +19,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping
 
+from .cost_model import summarize_costs
 from .attempt_status import AttemptStatus, AttemptStatusError
 from .completion_policy import (
     CompletionPolicy,
@@ -463,6 +464,10 @@ def _trace_metrics(payload: Mapping[str, Any], trace: Trace) -> dict[str, Any]:
         role = raw.get("step_role") if isinstance(raw, Mapping) else None
         if isinstance(role, str) and role:
             identity["step_role"] = role
+        if isinstance(raw, Mapping):
+            for name in ("router_policy", "prefill_decode_layout", "cache_tier", "adapter_revision"):
+                if isinstance(raw.get(name), str):
+                    identity[name] = raw[name]
         identities.append(identity)
     identity_complete = all(
         value not in {None, "", "unknown"}
@@ -491,6 +496,12 @@ def _trace_metrics(payload: Mapping[str, Any], trace: Trace) -> dict[str, Any]:
         "client_ttft_ms": _sum_metric(trace, "client_ttft_ms"),
         "request_latency_ms": _sum_metric(trace, "total_latency_ms"),
         "request_count": len(trace.requests),
+        "request_usage": [
+            {"model": request.model, "step_role": identity.get("step_role"),
+             "input_tokens": request.metrics.input_tokens, "cached_tokens": request.metrics.cached_input_tokens,
+             "output_tokens": request.metrics.output_tokens}
+            for request, identity in zip(trace.requests, identities)
+        ],
         # Request-level values for request-level metric gates (TTFT, TPOT).
         "request_client_ttft_ms": [
             metrics.client_ttft_ms
@@ -1689,7 +1700,9 @@ def run_comparison(
     if parsed_gates:
         design["acceptance"]["metric_gates"] = [gate.to_dict() for gate in parsed_gates]
     cost_model_record = getattr(attempt_economics, "to_dict", None)
-    if callable(cost_model_record):
+    if callable(getattr(attempt_economics, "price_record", None)):
+        design["cost_model"] = attempt_economics.price_record()
+    elif callable(cost_model_record):
         design["cost_model"] = {
             "model": cost_model_record(),
             "sha256": getattr(attempt_economics, "sha256", None),
@@ -1851,6 +1864,8 @@ def run_comparison(
             "Raw outputs and traces remain in the local artifacts directory and may contain sensitive data.",
         ],
     }
+    if "cost_model" in design:
+        result["economics"] = summarize_costs(_agent_observations(attempts))
     _write_json(artifacts_dir / "result.json", result)
     return result
 
@@ -1988,5 +2003,7 @@ def _run_comparison_under_load(
             "Interval methods assume independent units given the design; transient server stalls shared by concurrent trials can make intervals optimistic.",
         ],
     }
+    if "cost_model" in design:
+        result["economics"] = summarize_costs(_agent_observations(gated))
     _write_json(artifacts_dir / "result.json", result)
     return result

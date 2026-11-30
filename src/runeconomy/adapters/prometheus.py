@@ -18,6 +18,7 @@ _SAMPLE = re.compile(
 
 # RunEconomy name -> candidate source metric names, first match wins.
 VLLM_METRICS: Mapping[str, tuple[str, ...]] = {
+    "sampled_kv_evictions_total": ("vllm:kv_block_idle_before_evict_seconds_count",),
     "running_requests": ("vllm:num_requests_running",),
     "waiting_requests": ("vllm:num_requests_waiting",),
     "kv_cache_usage_ratio": ("vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc"),

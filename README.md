@@ -30,9 +30,11 @@ pairs, the candidate also gained 105 cached tokens and cut server time to first
 token by 9.08 ms. Retuning on those results would reuse a consumed held-out
 workload. A fresh claim needs fresh tasks.
 
-[Read Proof 1](https://runeconomy.vercel.app/proof/) ·
-[Read Proof 2](https://runeconomy.vercel.app/articles/proof-2-fp8-near-miss/) ·
-[Read Proofs 3 and 4 and the load studies](https://runeconomy.vercel.app/proofs/) ·
+[Study 3 · Hosted vs self-hosted costs](https://runeconomy.com/study-3/) ·
+[Verified decision cards](https://runeconomy.com/scoreboard/) ·
+[Read Proof 1](https://runeconomy.com/proof/) ·
+[Read Proof 2](https://runeconomy.com/articles/proof-2-fp8-near-miss/) ·
+[Read Proofs 3 and 4 and the load studies](https://runeconomy.com/proofs/) ·
 [Inspect the Proof 1 aggregate evidence](https://github.com/ShreyanshMisra/runeconomy/blob/main/src/runeconomy/data/public-proof-rejection.json)
 
 ## Try the workflow in five minutes
@@ -74,9 +76,17 @@ runeconomy doctor --base-url "$VLLM_BASE_URL" --api-key-env VLLM_API_KEY --json 
 **Choose what to compare.** For a serving or prompt-layout change you can test
 with captured requests, use static replay. For changes to tools, retries or
 multi-turn decisions, run both complete agents with `--mode agent-process`.
-The [quickstart](https://runeconomy.vercel.app/start/) shows that setup.
+The [quickstart](https://runeconomy.com/start/) shows that setup.
 
-For static replay, start the proxy in your private directory:
+The audit and quick-compare commands below ship on the main branch. Install that revision with `python -m pip install "runeconomy @ git+https://github.com/ShreyanshMisra/runeconomy.git@main"`.
+
+For a first finding on your own traffic, run `runeconomy proxy --upstream "$VLLM_BASE_URL" --audit`,
+point your agent at the printed URL, run a workflow, and press Ctrl-C. The terminal
+and `session.audit.html` show observed usage, estimated opportunities, affected
+calls, and a command to prepare a comparison. For an existing capture run
+`runeconomy audit session.jsonl`.
+
+For static replay with an explicit design, start the proxy in your private directory:
 
 ```bash
 runeconomy proxy --upstream "$VLLM_BASE_URL" --record session.jsonl
@@ -86,7 +96,7 @@ Point your agent’s client base URL at the loopback URL printed by the proxy,
 run representative tasks, then stop the proxy with Ctrl-C. The capture can
 contain prompts and model output. Review its gap counters before import.
 Supply your serving identity, evaluator and replay design in
-`replay-context.json` as shown in the [capture guide](https://runeconomy.vercel.app/proxy/).
+`replay-context.json` as shown in the [capture guide](https://runeconomy.com/proxy/).
 
 ```bash
 runeconomy import session.jsonl --type proxy --replay-context replay-context.json --output evidence.json
@@ -107,10 +117,10 @@ runeconomy experiment run experiment/ --output results/
 runeconomy experiment report results/result.json --output report.html --open
 ```
 
-[Evidence formats](https://runeconomy.vercel.app/evidence/) ·
-[Experiment contract](https://runeconomy.vercel.app/experiments/) ·
-[Connector support](https://runeconomy.vercel.app/connectors/) ·
-[CLI reference](https://runeconomy.vercel.app/cli/)
+[Evidence formats](https://runeconomy.com/evidence/) ·
+[Experiment contract](https://runeconomy.com/experiments/) ·
+[Connector support](https://runeconomy.com/connectors/) ·
+[CLI reference](https://runeconomy.com/cli/)
 
 ## Give your coding agent the same contract
 
@@ -123,7 +133,7 @@ before destructive or external operations.
 npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all
 ```
 
-[Install the skill for Codex, Claude Code, or adapt it for Cursor](https://runeconomy.vercel.app/agents/)
+[Install the skill for Codex, Claude Code, or adapt it for Cursor](https://runeconomy.com/agents/)
 
 Agents and CI can also drive the whole workflow without editing JSON:
 
@@ -144,8 +154,8 @@ runeconomy support-bundle experiment/ --output runeconomy-support.zip
 ```
 
 Inspect the archive before sharing it. Keep raw captures and experiment
-artifacts private. [Troubleshooting](https://runeconomy.vercel.app/troubleshooting/) ·
-[Privacy and support bundles](https://runeconomy.vercel.app/privacy/)
+artifacts private. [Troubleshooting](https://runeconomy.com/troubleshooting/) ·
+[Privacy and support bundles](https://runeconomy.com/privacy/)
 
 ## Alpha boundaries
 
@@ -154,11 +164,11 @@ It does not provide a hosted dashboard, a managed OTLP collector, or a
 framework-specific SDK. Raw prompts, traces, evaluator data, and experiment artifacts remain
 the operator's responsibility.
 
-[Alpha and migration notes](https://runeconomy.vercel.app/alpha/) ·
+[Alpha and migration notes](https://runeconomy.com/alpha/) ·
 [Development and validation](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/development.md) ·
-[Documentation](https://runeconomy.vercel.app/) ·
+[Documentation](https://runeconomy.com/) ·
 [PyPI](https://pypi.org/project/runeconomy/) ·
 [GitHub](https://github.com/ShreyanshMisra/runeconomy)
 
-The [documentation site](https://runeconomy.vercel.app/) is generated from these version-controlled
+The [documentation site](https://runeconomy.com/) is generated from these version-controlled
 sources under [`site/`](https://github.com/ShreyanshMisra/runeconomy/tree/main/site).

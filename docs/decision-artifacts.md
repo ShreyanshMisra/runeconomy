@@ -80,8 +80,8 @@ validate `runeconomy/data/decision-0.2.schema.json`.
 The read-only planner converts `min_completed_rate` into exact integer counts
 for the frozen sample. It reports, per variant:
 
-- planned attempts;
-- minimum completed attempts; and
+- planned attempts
+- minimum completed attempts, and
 - maximum failed or incomplete attempts tolerated.
 
 For example, a threshold of `1.0` with 180 attempts tolerates exactly zero
@@ -94,3 +94,5 @@ decimal rate.
 Schema `0.2` applies to future generated decisions. It does not mutate,
 reinterpret, or backfill frozen historical outcomes. In particular, the final
 Proof 2 verdict remains permanently invalid under its immutable contract.
+
+To share a result, pass `--card decision.svg` alongside the usual report output. The card uses the recorded verdict, decisive gate and available per-arm economics. Run `runeconomy experiment report results/result.json --output report.html --card decision.svg`. For PNG, use `--card decision.png` with librsvg's `rsvg-convert` installed.

@@ -56,6 +56,8 @@ SAMPLING_KEYS = frozenset(
         "max_tokens",
         "max_completion_tokens",
         "max_output_tokens",
+        "reasoning_effort",
+        "reasoning",
         "seed",
         "presence_penalty",
         "frequency_penalty",
@@ -798,6 +800,7 @@ def build_workflow_trace(
                 "input_tokens": prompt_count,
                 "output_tokens": _int(usage.get("completion_tokens")),
                 "cached_input_tokens": _int(usage.get("cached_tokens")),
+                **{key: _int(usage[key]) for key in ("reasoning_tokens", "cache_creation_input_tokens") if usage.get(key) is not None},
                 "ttft_ms": _float(server.get("server_ttft_ms")),
                 "client_ttft_ms": _float(telemetry.get("client_ttft_ms")),
                 "queue_ms": _float(server.get("server_queue_ms")),
@@ -1161,6 +1164,13 @@ def static_replay_parameters(
         observed_backend["api_dialect"] = dialect
     if request.get("model") not in {None, "unknown"}:
         observed_backend["model"] = request["model"]
+    model_entries = [item for item in probe.get("models", []) if isinstance(item, dict)
+                     and item.get("id") == observed_backend.get("model")]
+    if len(model_entries) == 1:
+        for key in ("model_revision", "tokenizer_revision", "hardware", "chat_template_digest"):
+            value = model_entries[0].get(key)
+            if isinstance(value, str) and value.strip():
+                observed_backend[key] = value
     if isinstance(probe.get("backend_version"), str):
         observed_backend["backend_version"] = probe["backend_version"]
     if _int(cache.get("block_size")):
@@ -1804,6 +1814,9 @@ def trace_to_openinference(trace_payload: Mapping[str, Any]) -> dict[str, Any]:
             attributes.append(
                 _attribute("runeconomy.cached_input_tokens", metrics["cached_input_tokens"])
             )
+        for metric in ("reasoning_tokens", "cache_creation_input_tokens"):
+            if metrics.get(metric) is not None:
+                attributes.append(_attribute(f"runeconomy.{metric}", metrics[metric]))
         if metrics.get("ttft_ms") is not None:
             attributes.append(_attribute("runeconomy.server_ttft_ms", float(metrics["ttft_ms"])))
         if metrics.get("client_ttft_ms") is not None:

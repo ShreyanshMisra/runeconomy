@@ -21,7 +21,7 @@ configuration whose changes should be verified.
 | `require-verified` | `false` | Fail the job unless a frozen run is `verified` |
 | `comment` | `true` | Create or update the marked verdict comment on the pull request |
 | `allow-exec-evaluators` | `false` | Allow python and command evaluators |
-| `runeconomy-version` | `runeconomy==0.3.0` | Package specifier; `.` installs the checked-out repository |
+| `runeconomy-version` | `runeconomy==0.3.0` | Package specifier, `.` installs the checked-out repository |
 
 The Action has three outputs:
 

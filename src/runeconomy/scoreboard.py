@@ -9,13 +9,17 @@ marked ``descriptive`` and never carry a verdict.
 from __future__ import annotations
 
 import hashlib
+import html
+import shutil
+import subprocess
+import textwrap
 import json
 from pathlib import Path
 from typing import Any, Mapping
 
 CARD_SCHEMA_VERSION = "0.1"
 PROOF_RESULT_TYPES = frozenset({"runeconomy.phase7_proof_decision"})
-STUDY_RESULT_TYPES = frozenset({"runeconomy.phase7_study"})
+STUDY_RESULT_TYPES = frozenset({"runeconomy.phase7_study", "runeconomy.hosted_migration_study"})
 
 
 def _sha256(path: Path) -> str:
@@ -106,6 +110,10 @@ def study_card(record: Mapping[str, Any], record_path: str, record_sha256: str) 
         "evidence_grade": record.get("evidence_grade"),
         "record": {"path": record_path, "sha256": record_sha256},
     }
+    if record.get("result_type") == "runeconomy.hosted_migration_study":
+        return {**card, "preregistered": True, "verdict": record["decision"]["status"],
+                "decisive_gate": record["decision"]["decisive_gate"], "economics": record["economics"],
+                "pricing": record["pricing"], "provider_window_utc": record["provider_window_utc"]}
     if "levels" in record:
         card["levels"] = [
             {
@@ -162,13 +170,73 @@ def _prose(text: str) -> str:
     return str(text).replace("; ", ", ")
 
 
+def render_card_svg(card: Mapping[str, Any]) -> str:
+    """Render an aggregate-only card using the same values as the scoreboard."""
+    rows = [(76, 30, "RunEconomy     /     " + card["title"]),
+            (172, 66, card["verdict"].title())]
+    title = card.get("intervention") or card.get("title") or ""
+    for index, line in enumerate(textwrap.wrap(title, width=56)[:3]):
+        rows.append((247 + index * 45, 34, line))
+    if card.get("aggregate_rows"):
+        for index, line in enumerate(card["aggregate_rows"][:2]):
+            rows.append((443 + 54 * index, 29, line))
+    elif card.get("task_success"):
+        success = card["task_success"]
+        rows.append((443, 29, f"Task success      {success['baseline']:.1%}  →  {success['candidate']:.1%}"))
+        latency = card["successful_workflow_latency_ms"]
+        rows.append((497, 29, f"Successful workflow p95      {latency['baseline']['p95']:,.0f}  →  {latency['candidate']['p95']:,.0f} ms"))
+    elif card.get("economics"):
+        arms = card["economics"]
+        for index, arm in enumerate(("baseline", "candidate")):
+            value = arms[arm]["usd_per_1k_successful_workflows"]
+            label = "unknown" if value is None else f"${value:.3f}"
+            rows.append((443 + 54 * index, 29, f"{arm.title()} per 1,000 successes      {label}"))
+    rows.append((602, 23, card.get("footer", "runeconomy.com/scoreboard/")))
+    metadata = html.escape(json.dumps(card.get("pricing") or {}, sort_keys=True))
+    body = "".join(f'<text x="64" y="{y}" font-size="{size}">{html.escape(text)}</text>' for y, size, text in rows)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" role="img">'
+            f'<title>{html.escape(card["title"])}</title><metadata>{metadata}</metadata><rect width="1200" height="660" fill="#132225"/>'
+            '<path d="M64 105h1072M64 555h1072" stroke="#55716e"/>'
+            f'<g fill="#eef5ed" font-family="Helvetica, sans-serif">{body}</g></svg>')
+
+
+def write_result_card(path: Path, result: Mapping[str, Any]) -> None:
+    """Export a local decision using aggregate fields safe to share."""
+    from .experiments import ExperimentValidationError
+    suffix = path.suffix.lower()
+    if suffix not in (".svg", ".png"):
+        raise ExperimentValidationError("decision cards require an .svg or .png output")
+    decision = result["decision"]
+    gate = decision.get("decisive_gate") or {}
+    economics = result.get("economics") or {}
+    lines = []
+    for arm, amount in economics.items():
+        unit_cost = amount.get("usd_per_1k_successful_workflows")
+        cost = "unknown" if unit_cost is None else f"${unit_cost:.3f} per 1,000 successes"
+        lines.append(f"{arm.title()}    {amount['successful_workflows']}/{amount['attempts']} successful    ·    {cost}")
+    price_record = (result.get("design") or {}).get("cost_model") or (result.get("provenance") or {}).get("cost_model") or {}
+    price_digests = {arm: price.get("sha256") for arm, price in (price_record.get("arms") or {"shared": price_record}).items()
+                     if price.get("sha256")}
+    svg = render_card_svg({"title": "Experiment decision", "verdict": decision["status"],
+                           "intervention": str(gate.get("name") or "Recorded acceptance checks").replace("_", " "),
+                           "footer": "RunEconomy · experiment report", "aggregate_rows": lines, "pricing": price_digests})
+    data = svg.encode("utf-8")
+    if suffix == ".png":
+        converter = shutil.which("rsvg-convert")
+        if converter is None:
+            raise ExperimentValidationError("PNG export requires librsvg's rsvg-convert executable")
+        data = subprocess.run([converter], input=data, stdout=subprocess.PIPE, check=True).stdout
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 def render_markdown(cards: list[Mapping[str, Any]], repository: str) -> str:
     lines = [
         "# Verified decision cards",
         "",
         "Each card restates one frozen RunEconomy decision record. Proof cards",
-        "were preregistered and executed once. Study cards are descriptive and",
-        "carry no verdict. Every number links back to its record and digest.",
+        "were preregistered and executed once. Each study identifies its design.",
+        "Every number links back to its record and digest.",
         "Latency is measured on successful workflows only, so a regression card",
         "can show lower latency for the attempts that still succeeded.",
         "",
@@ -199,13 +267,21 @@ def render_markdown(cards: list[Mapping[str, Any]], repository: str) -> str:
             f"- **Environment:** {env['engine']} {env['engine_version']} on {env['gpu']}"
             f"\n- **Workload:** {_fmt(card['workload']['pairs'])} pairs, {card['workload']['arrival_pattern']} at concurrency {_fmt(card['workload']['concurrency'])}",
             f"- **Decisive gate:** `{card['decisive_gate']}`. {_prose(card['reason'])}",
+            f"- Share the card as [SVG](https://runeconomy.com/assets/cards/{card['id']}.svg) or [PNG](https://runeconomy.com/assets/cards/{card['id']}.png).",
             f"- **Record:** [`{card['record']['path']}`]({repository}/blob/main/{card['record']['path']}) `{card['record']['sha256']}`",
             "",
             "Claim boundary:",
             "",
             *[f"- {_prose(item)}" for item in card["claim_boundary"]],
         ]
-    studies = [card for card in cards if card["kind"] == "study"]
+    for card in cards:
+        if card.get("economics"):
+            arms = card["economics"]
+            baseline, candidate = (arms[key]["usd_per_1k_successful_workflows"] for key in ("baseline", "candidate"))
+            lines += ["", f"## {card['title']}", "",
+                      f"**{card['verdict'].title()}.** Hosted cost ${baseline:.3f} per 1,000 successes and self-hosted cost ${candidate:.3f}.",
+                      "", f"[Study design and results](https://runeconomy.com/{card['id']}/) · [Record]({repository}/blob/main/{card['record']['path']}) · [SVG](https://runeconomy.com/assets/cards/{card['id']}.svg) · [PNG](https://runeconomy.com/assets/cards/{card['id']}.png)"]
+    studies = [card for card in cards if card["verdict"] == "descriptive"]
     if studies:
         lines += ["", "## Descriptive studies", ""]
         for card in studies:

@@ -70,3 +70,5 @@ Fixtures for every detector live in `tests/fixtures/detectors/`.
 Each detector's predicted effect was tested by a paired experiment. The
 results, including refutations, are recorded in
 [detector validation](detector-validation.md).
+
+A positive change in the vLLM sampled KV eviction histogram count yields a sampled eviction rate per second. A separate heuristic flags a drop of at least 20 percentage points in prefix hits across measured blocks of the same stage, variant assignment and warmup status. Request mix can also cause that drop. Inspect the direct counter before attributing the change to evictions.

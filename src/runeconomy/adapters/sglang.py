@@ -7,12 +7,12 @@ metadata at ``/get_model_info`` and ``/get_server_info``, and exposes
 Prometheus metrics at ``/metrics`` when started with ``--enable-metrics``.
 Cached-token counts appear in usage only with ``--enable-cache-report``.
 
-RunEconomy's SGLang adapter replays Chat Completions only. It reads no
-per-request server timing, so server TTFT and queue time stay unknown.
+RunEconomy's SGLang adapter replays Chat Completions only. It reads server timing when the endpoint returns timing metadata.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Mapping
 
 from ..backends import BackendProbeError, Capability
@@ -61,6 +61,16 @@ class _SGLangClient(VLLMClient):
     def __init__(self, *args: Any, tokenize_path: str = "/tokenize", **kwargs: Any) -> None:
         super().__init__(*args, api_dialect="chat_completions", **kwargs)
         self.tokenize_path = tokenize_path
+
+    def _chat_metrics(self, event: Mapping[str, Any]) -> dict:
+        result = super()._chat_metrics(event)
+        meta = event.get("meta_info")
+        if isinstance(meta, Mapping):
+            for field, key in (("first_token_latency", "time_to_first_token_ms"), ("queue_time", "queue_time_ms")):
+                seconds = meta.get(field)
+                if type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0:
+                    result[key] = seconds * 1000
+        return result
 
     def prompt_token_ids(self, request_body: Mapping[str, Any]) -> tuple[int, ...]:
         payload = {key: value for key, value in request_body.items() if key in _TOKENIZE_KEYS}
@@ -202,8 +212,8 @@ class SGLangAdapter:
                 flag_entry("cache_telemetry", cache_report, "--enable-cache-report"),
                 CapabilityEntry(
                     "server_timing",
-                    "unsupported",
-                    "the SGLang adapter reads no per-request server TTFT or queue time",
+                    "unknown",
+                    "per-request timing depends on the server response",
                 ),
                 CapabilityEntry(
                     "cache_reset",
@@ -298,7 +308,7 @@ class SGLangAdapter:
                 table.status("cache_telemetry"), "--enable-cache-report server flag"
             ),
             "per_request_timing": Capability(
-                "unsupported", "the SGLang adapter reads no per-request server timing"
+                "unknown", "timing is recorded when the server returns it"
             ),
             "cache_reset": Capability(flush[0], flush[1]),
             "cache_salt": Capability("unsupported", "the SGLang adapter does not send cache_salt"),
@@ -377,8 +387,8 @@ class SGLangAdapter:
             "downgrades": [
                 {
                     "capability": "server_timing",
-                    "status": "unsupported",
-                    "effect": "Server TTFT and queue time are unknown. Client timing remains measured.",
+                    "status": "unknown",
+                    "effect": "TTFT and queue time are measured only when the server returns them.",
                 },
                 {
                     "capability": "cache_salt",

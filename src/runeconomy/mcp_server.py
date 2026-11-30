@@ -5,7 +5,7 @@ import -> init -> patch -> freeze -> plan -> run -> report without editing
 JSON. It is implemented with the standard library (JSON-RPC 2.0, one message
 per line on stdin/stdout) to keep RunEconomy's dependency footprint small.
 
-Every tool runs the corresponding CLI command in a subprocess with ``--json``
+Read-only tools use shared Python operations. Mutation and execution tools run the CLI with ``--json``
 and returns that command's versioned output contract as ``structuredContent``
 (see :mod:`runeconomy.cli_contracts`). Running in a subprocess keeps agent and
 evaluator child processes from ever writing into the protocol stream, and it
@@ -34,6 +34,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, BinaryIO, Mapping, TextIO
 
@@ -72,6 +73,12 @@ def _annotations(*, read_only: bool, destructive: bool = False, open_world: bool
     }
 
 
+WORKFLOW_PROMPTS = {
+    "audit": "Analyze the supplied trace. Identify the highest-impact finding, its evidence and the next comparison.",
+    "verify": "Validate and plan the selected workspace. Show the gates, assumptions and spend estimate before asking to run it.",
+}
+
+
 class ToolError(Exception):
     """A tool call that failed before or outside the CLI contract."""
 
@@ -106,12 +113,14 @@ def _argv_init(args: Mapping[str, Any]) -> list[str]:
         argv += ["--mode", "agent-process"]
     for key, flag in (
         ("from_evidence", "--from-evidence"),
+        ("planning", "--planning"),
         ("finding_id", "--finding-id"),
         ("baseline", "--baseline"),
         ("candidate", "--candidate"),
         ("dataset", "--dataset"),
         ("evaluator", "--evaluator"),
         ("order", "--order"),
+        ("task_success_method", "--task-success-method"),
         ("optimization_target", "--optimization-target"),
         ("latency_semantics", "--latency-semantics"),
     ):
@@ -240,6 +249,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
             {
                 "output": _string("New workspace directory."),
                 "mode": {"type": "string", "enum": ["static-request", "agent-process"]},
+                "planning": _string("Optional planning assumptions file, including calibration rates."),
                 "from_evidence": _string("Evidence bundle (static mode)."),
                 "finding_id": _string("Finding to select when the evidence has several."),
                 "baseline": _string("Baseline agent command (agent-process)."),
@@ -253,6 +263,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
                 "seed": {"type": "integer"},
                 "min_task_success_rate": {"type": "number", "minimum": 0, "maximum": 1},
                 "max_task_success_regression": {"type": "number", "minimum": 0, "maximum": 1},
+                "task_success_method": {"type": "string", "enum": ["paired_exact", "paired_score_exact"]},
                 "min_completed_rate": {"type": "number", "minimum": 0, "maximum": 1},
                 "max_latency_regression_ms": {"type": "number", "minimum": 0},
                 "cost_ceiling_usd": {"type": "number", "minimum": 0},
@@ -392,11 +403,14 @@ class RunEconomyMCPServer:
         clock: Callable[[], float] = time.monotonic,
         environment: Mapping[str, str] | None = None,
     ) -> None:
+        self.use_internal_reads = command is None
+        self.resources: dict[str, Any] = {}
         self.command = command or [sys.executable, "-m", "runeconomy"]
         self.clock = clock
         self.environment = dict(os.environ if environment is None else environment)
-        self._approvals: dict[str, tuple[float, bytes]] = {}
+        self._approvals: dict[str, tuple[float, bytes, int | None]] = {}
         self.initialized = False
+        self.notify_progress = None
 
     # -- tool execution -------------------------------------------------
 
@@ -427,6 +441,43 @@ class RunEconomyMCPServer:
 
         return completed.returncode, parse(completed.stdout), parse(completed.stderr)
 
+    def _read(self, name: str, args: Mapping[str, Any]):
+        if not self.use_internal_reads:
+            return self._cli(TOOL_SPECS[name]["argv"](args))
+        from . import cli_contracts, sdk
+        from .backends import BackendProbeError
+        from .cli import _cli_error_payload, _doctor_error_payload
+        from .experiments import ExperimentValidationError
+        from argparse import Namespace
+
+        try:
+            if name == "doctor":
+                key_name = args.get("api_key_env")
+                key = self.environment.get(key_name) if key_name else None
+                if key_name and not key:
+                    raise ExperimentValidationError(f"API key environment variable {key_name!r} is not set")
+                data = sdk.inspect_backend(args.get("backend", "vllm"), args["base_url"], api_key=key, timeout_seconds=10.0)
+                contract, code = "doctor", int(data["readiness"]["status"] != "ready")
+            elif name == "analyze":
+                contract, code, data = "analyze", 0, sdk.analyze_path(Path(args["trace"]))
+            elif name == "validate_experiment":
+                data = sdk.validate_path(Path(args["manifest"]), doctor_report=Path(args["doctor_report"]) if args.get("doctor_report") else None,
+                                         allow_exec_evaluators=args.get("allow_exec_evaluators", False))
+                contract, code = "experiment-validate", {"runnable": 0, "invalid": 2}.get(data["status"], 1)
+            elif args.get("examples"):
+                contract, code, data = "experiment-plan-examples", 0, sdk.worked_examples()
+            else:
+                if not args.get("manifest"):
+                    raise ToolError("plan requires manifest unless examples is true")
+                data = sdk.plan_experiment(Path(args["manifest"]))
+                contract, code = "experiment-plan", {"blocked": 2, "needs_design_input": 1}.get(data["state"], 0)
+        except (ValueError, BackendProbeError) as exc:
+            stage = {"plan_experiment": "plan", "validate_experiment": "validate"}.get(name)
+            error = _doctor_error_payload(exc) if name == "doctor" else _cli_error_payload(
+                exc, Namespace(command="experiment" if stage else name, experiment_command=stage))
+            return 2, None, cli_contracts.stamp("error", error)
+        return code, cli_contracts.stamp(contract, data), None
+
     def _approval_digest(self, arguments: Mapping[str, Any]) -> bytes:
         bound = {key: value for key, value in arguments.items() if key != "approval_token"}
         message = json.dumps(
@@ -437,7 +488,7 @@ class RunEconomyMCPServer:
 
     def _estimate(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         manifest = Path(arguments["manifest"])
-        code, plan, error = self._cli(["experiment", "plan", str(manifest)])
+        code, plan, error = self._read("plan_experiment", {"manifest": str(manifest)})
         if plan is None:
             raise ToolError("the experiment could not be planned; validate it first")
         sample = plan.get("sample") or {}
@@ -463,7 +514,7 @@ class RunEconomyMCPServer:
         now = self.clock()
         self._approvals = {key: entry for key, entry in self._approvals.items() if entry[0] > now}
         token = "approve-" + secrets.token_urlsafe(32)
-        self._approvals[token] = (now + APPROVAL_TTL_SECONDS, self._approval_digest(arguments))
+        self._approvals[token] = (now + APPROVAL_TTL_SECONDS, self._approval_digest(arguments), (sample.get("total_attempts") or 0) // 2 or None)
         return {
             "status": "approval_required",
             "executed": False,
@@ -512,7 +563,7 @@ class RunEconomyMCPServer:
             "experiment_id": result.get("experiment_id"),
         }
 
-    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: Mapping[str, Any], *, progress_token=None) -> dict[str, Any]:
         spec = TOOL_SPECS.get(name)
         if spec is None:
             raise ToolError(f"unknown tool {name!r}")
@@ -548,7 +599,10 @@ class RunEconomyMCPServer:
                 )
             )
         if name == "inspect_result":
-            return self._result(self._inspect(arguments), is_error=False)
+            data = self._inspect(arguments)
+            self.resources["runeconomy://result/decision"] = data
+            return self._result(data, is_error=False)
+        monitor = nullcontext()
         if name == "run_experiment":
             token = arguments.get("approval_token")
             if not token:
@@ -559,7 +613,19 @@ class RunEconomyMCPServer:
                     "approval_token is unknown, expired, already used, or no longer matches the arguments "
                     "and workspace files; request a new estimate"
                 )
-        code, payload, error = self._cli(spec["argv"](arguments))
+            if progress_token is not None and self.notify_progress is not None:
+                from .run_progress import report_progress
+                monitor = report_progress(Path(arguments["manifest"]), Path(arguments["output"]), approval[2],
+                    lambda count, total, message: self.notify_progress(progress_token, count, total, message))
+        if name in {"doctor", "analyze", "validate_experiment", "plan_experiment"}:
+            code, payload, error = self._read(name, arguments)
+        else:
+            with monitor:
+                code, payload, error = self._cli(spec["argv"](arguments))
+        if name == "validate_experiment" and code == 0:
+            path = Path(arguments["manifest"])
+            manifest = path / "manifest.json" if path.is_dir() else path
+            self.resources["runeconomy://workspace/manifest"] = json.loads(manifest.read_text())
         if payload is not None:
             return self._result({**payload, "exit_code": code}, is_error=False)
         if error is not None:
@@ -590,7 +656,7 @@ class RunEconomyMCPServer:
                 version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
                 result: Any = {
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": False}},
+                    "capabilities": {"tools": {"listChanged": False}, "resources": {}, "prompts": {}},
                     "serverInfo": {"name": SERVER_NAME, "version": __version__},
                     "instructions": (
                         "RunEconomy verifies whether a serving change keeps an agent's task quality while making it "
@@ -600,6 +666,20 @@ class RunEconomyMCPServer:
                 }
             elif method == "ping":
                 result = {}
+            elif method == "resources/list":
+                result = {"resources": [{"uri": uri, "name": uri.rsplit("/", 1)[-1], "mimeType": "application/json"} for uri in self.resources]}
+            elif method == "resources/read":
+                uri = params.get("uri")
+                if uri not in self.resources:
+                    return _error(identifier, -32002, "Inspect a result or validate a workspace first.")
+                result = {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(self.resources[uri])}]}
+            elif method == "prompts/list":
+                result = {"prompts": [{"name": key, "description": value} for key, value in WORKFLOW_PROMPTS.items()]}
+            elif method == "prompts/get":
+                prompt = WORKFLOW_PROMPTS.get(params.get("name"))
+                if prompt is None:
+                    return _error(identifier, -32602, "Unknown prompt")
+                result = {"messages": [{"role": "user", "content": {"type": "text", "text": prompt}}]}
             elif method == "tools/list":
                 result = {
                     "tools": [
@@ -620,7 +700,7 @@ class RunEconomyMCPServer:
                 if name not in TOOL_SPECS:
                     return _error(identifier, -32602, f"unknown tool {name!r}")
                 try:
-                    result = self.call_tool(name, arguments)
+                    result = self.call_tool(name, arguments, progress_token=(params.get("_meta") or {}).get("progressToken"))
                 except (ToolError, subprocess.TimeoutExpired, OSError) as exc:
                     result = self._result({"error": str(exc)}, is_error=True)
             else:
@@ -630,6 +710,14 @@ class RunEconomyMCPServer:
         return {"jsonrpc": "2.0", "id": identifier, "result": result}
 
     def serve(self, stdin: TextIO | BinaryIO, stdout: TextIO) -> None:
+        def notify(token, progress, total, message):
+            params = {"progressToken": token, "progress": progress, "message": message}
+            if total is not None:
+                params["total"] = total
+            stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": params}) + "\n")
+            stdout.flush()
+
+        self.notify_progress = notify
         for raw in stdin:
             line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
             if not line.strip():

@@ -51,7 +51,7 @@ from .execution import (
     build_arrival_schedule,
     verify_schedule_pin,
 )
-from .cost_model import CostModelError, parse_cost_model
+from .cost_model import CostModelError, parse_cost_model, summarize_costs
 from .metric_gates import (
     MetricGate,
     MetricGateError,
@@ -2366,6 +2366,8 @@ def _run_static_under_load(
         for step in unit_record["unit_trials"]:
             step["sequence"] = len(trials)
             step["load"] = dict(unit_record["load"])
+            if len(unit_record["unit_trials"]) > 1:
+                step["load"]["unit_step_count"] = len(unit_record["unit_trials"])
             if "server_telemetry" in unit_record:
                 step["server_telemetry"] = unit_record["server_telemetry"]
             trials.append(step)
@@ -2551,10 +2553,12 @@ def _finish_experiment(
 ) -> dict[str, Any]:
     execution = manifest.execution
     expected_identity = _expected_environment_identity(manifest)
+    if attempt_economics is None and manifest.cost_model is not None:
+        attempt_economics = parse_cost_model(manifest.cost_model)
     if attempt_economics is not None:
         for trial in trials:
             if not trial["warmup"]:
-                trial["economics"] = dict(attempt_economics(trial))
+                trial["economics"] = dict(attempt_economics({**trial, "model": trial.get("response_model") or manifest.backend.model}))
     load = execution.load
     stage_summaries: list[dict[str, Any]] = []
     if load is not None:
@@ -2754,7 +2758,10 @@ def _finish_experiment(
     }
     if manifest.cost_model is not None:
         model = parse_cost_model(manifest.cost_model)
-        result["provenance"]["cost_model"] = {"model": model.to_dict(), "sha256": model.sha256}
+        result["provenance"]["cost_model"] = model.price_record()
+        result["economics"] = summarize_costs(_static_observations(
+            [trial for trial in gated_trials if not trial["warmup"]], workflow=execution.cases_form_workflow
+        ))
     if manifest.backend.kind != "vllm":
         result["provenance"]["provider"] = manifest.backend.provider
         result["provenance"]["undisclosed_identity"] = list(

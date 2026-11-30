@@ -40,7 +40,9 @@ def _answer(request: dict[str, Any]) -> str:
     properties = schema["properties"]
     identifier = re.search(r"ENCLOSING_IDENTIFIER: (\w+)", joined)
     if "query" in properties:
-        return json.dumps({"query": properties["query"]["enum"][0]})
+        question = next(m["content"] for m in messages if str(m["content"]).startswith("Question:"))
+        marker = "exact string literal " if "exact string literal " in question else "exact call expression "
+        return json.dumps({"query": ast.literal_eval(question.split(marker, 1)[1][:-1])})
     if "verified" in properties:
         return json.dumps({"verified": True})
     if "choice" in properties:

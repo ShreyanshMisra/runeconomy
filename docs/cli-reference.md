@@ -9,6 +9,9 @@ where documented.
 | Command | Purpose |
 | --- | --- |
 | `runeconomy proxy --upstream URL --record session.jsonl` | Capture OpenAI-compatible traffic on loopback and write a new session. |
+| `runeconomy proxy --upstream URL --audit` | Record a session and produce a local waste report on Ctrl-C. |
+| `runeconomy audit session.jsonl` | Rank findings and report token evidence in the terminal and standalone HTML. |
+| `runeconomy quick-compare session.jsonl` | Prepare a comparison for the selected finding or list the remaining inputs. |
 | `runeconomy import SOURCE --output evidence.json` | Detect and normalize evidence, then assess its capabilities. |
 | `runeconomy experiment init --from-evidence evidence.json --output experiment/` | Create a static experiment workspace or an honest unresolved workspace. |
 | `runeconomy experiment init --mode agent-process ... --output experiment/` | Create a complete-agent experiment workspace. |

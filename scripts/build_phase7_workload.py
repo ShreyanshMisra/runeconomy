@@ -20,14 +20,14 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib
 import importlib.util
 import json
 import random
-import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+
+from runeconomy.repository_snapshot import build_snapshot, verify_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,28 +71,15 @@ def _consumed_queries() -> set[str]:
     return queries | proof2._previous_queries()
 
 
-def _snapshot(files: list[Path], output: Path) -> dict[str, object]:
-    snapshot = output / "repo-snapshot"
-    digests: dict[str, str] = {}
-    for path in files:
-        relative = path.relative_to(ROOT).as_posix()
-        target = snapshot / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-        digests[relative] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    manifest = json.dumps(digests, sort_keys=True, separators=(",", ":")).encode()
-    (snapshot / "SNAPSHOT.json").write_text(json.dumps(digests, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return {"file_count": len(digests), "snapshot_sha256": "sha256:" + hashlib.sha256(manifest).hexdigest()}
-
-
-def _write(output: Path, name: str, candidates: list, files: list[Path], answer_pool: list[str], commit: str) -> dict[str, object]:
+def _write(output: Path, name: str, candidates: list, files: list[Path], answer_pool: list[str], commit: str, digest: str) -> dict[str, object]:
     tasks, answers = [], {}
     for candidate in candidates:
-        task, answer = proof2._task(candidate, files, commit, answer_pool)
+        task, answer = proof2._task(candidate, files, commit, answer_pool, output / "repo-snapshot", digest)
         task["task_id"] = f"{TASK_PREFIX}-{candidate.family}-{candidate.fingerprint[:12]}"
         # The answer lives only in the evaluator; the agent reads the task file.
         tasks.append(task)
         answers[task["task_id"]] = answer
+    verify_snapshot(output / "repo-snapshot", tasks)
     (output / f"{name}-tasks.json").write_text(json.dumps({"tasks": tasks}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     evaluator = f'''"""Deterministic evaluator for the Phase 7 {name} split."""
 import json
@@ -121,11 +108,14 @@ def build(output: Path) -> dict[str, object]:
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty directory: {output}")
     output.mkdir(parents=True, exist_ok=True)
-    files = proof2._source_files()
+    commit = proof2._git_commit()
+    repository = output / "repo-snapshot"
+    digest = build_snapshot(ROOT, commit, repository)
+    files = sorted(repository.rglob("*.py"))
     excluded = _consumed_queries()
     candidates = [
         candidate
-        for candidate in proof2._collect_candidates(files)
+        for candidate in proof2._collect_candidates(files, repository)
         if candidate.query not in excluded and proof2._question(candidate) not in excluded
     ]
     pools = {family: [c for c in candidates if c.family == family] for family in ("call_expression", "string_literal")}
@@ -137,19 +127,17 @@ def build(output: Path) -> dict[str, object]:
     selected["heldout-pool"] = proof2._balanced_take(pools, heldout_count)
     combined = [candidate for split in selected.values() for candidate in split]
     proof2._assert_static_audit(combined, candidates)
-    commit = proof2._git_commit()
     answer_pool = sorted({candidate.answer for candidate in candidates})
-    snapshot = _snapshot(files, output)
     record = {
         "schema_version": "0.1",
         "status": "splits_built_heldout_untouched",
         "repository_commit_parent": commit,
-        "repository_snapshot": snapshot,
+        "repository_snapshot": {"file_count": len(files), "snapshot_sha256": digest},
         "seed": SEED,
         "consumed_queries_excluded": len(excluded),
         "eligible_candidate_count": len(candidates),
         "splits": {
-            name: _write(output, name, split, files, answer_pool, commit) for name, split in selected.items()
+            name: _write(output, name, split, files, answer_pool, commit, digest) for name, split in selected.items()
         },
         "separation": "all splits are disjoint; no query was used by any earlier proof",
     }

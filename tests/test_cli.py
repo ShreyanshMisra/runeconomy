@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -350,10 +351,11 @@ class CLITests(unittest.TestCase):
                 main(["doctor", "--base-url", "http://localhost:8000", "--json"]),
                 0,
             )
-        # The CLI contract adds only its versioned output_schema identifier.
+        # The report binds discovery to the endpoint without publishing its URL.
         self.assertEqual(
             json.loads(stdout.getvalue()),
-            {**capabilities, "output_schema": "runeconomy.cli.doctor.v1"},
+            {**capabilities, "output_schema": "runeconomy.cli.doctor.v1",
+             "endpoint_sha256": hashlib.sha256(b"http://localhost:8000").hexdigest()},
         )
 
     def test_compare_writes_result_and_honors_require_verified(self) -> None:

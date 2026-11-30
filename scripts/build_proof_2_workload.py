@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from runeconomy.repository_snapshot import build_snapshot, verify_snapshot
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOTS = (
@@ -80,7 +82,7 @@ def _safe_literal(value: str) -> bool:
     )
 
 
-def _collect_candidates(files: Iterable[Path]) -> list[Candidate]:
+def _collect_candidates(files: Iterable[Path], root: Path = ROOT) -> list[Candidate]:
     provisional: list[Candidate] = []
     sources: dict[str, str] = {}
     for path in files:
@@ -93,7 +95,7 @@ def _collect_candidates(files: Iterable[Path]) -> list[Candidate]:
         for parent in ast.walk(tree):
             for child in ast.iter_child_nodes(parent):
                 parents[child] = parent
-        relative = path.relative_to(ROOT).as_posix()
+        relative = path.relative_to(root).as_posix()
         sources[relative] = source
         for node in ast.walk(tree):
             answer = _owner(node, parents)
@@ -203,9 +205,11 @@ def _task(
     files: list[Path],
     commit: str,
     answer_pool: list[str],
+    root: Path,
+    snapshot_sha256: str,
 ) -> tuple[dict[str, object], str]:
     rng = random.Random(int(candidate.fingerprint[:16], 16))
-    relative_files = [path.relative_to(ROOT).as_posix() for path in files]
+    relative_files = [path.relative_to(root).as_posix() for path in files]
     distractors = [path for path in relative_files if path != candidate.path]
     rng.shuffle(distractors)
     paths = [candidate.path, *distractors[:4]]
@@ -223,6 +227,7 @@ def _task(
             "candidate_paths": paths,
             "answer_choices": answer_choices,
             "repository_commit": commit,
+            "snapshot_sha256": snapshot_sha256,
         },
         candidate.answer,
     )
@@ -257,11 +262,14 @@ def _write_split(
     files: list[Path],
     commit: str,
     answer_pool: list[str],
+    snapshot_sha256: str,
 ) -> dict[str, object]:
+    repository = output / "repo-snapshot"
     tasks_and_answers = [
-        _task(candidate, files, commit, answer_pool) for candidate in candidates
+        _task(candidate, files, commit, answer_pool, repository, snapshot_sha256) for candidate in candidates
     ]
     tasks = [item[0] for item in tasks_and_answers]
+    verify_snapshot(repository, tasks)
     answers = {task["task_id"]: answer for task, answer in tasks_and_answers}
     tasks_path = output / f"{name}-tasks.json"
     evaluator_path = output / f"{name}-evaluator.py"
@@ -293,11 +301,14 @@ def build(output: Path) -> dict[str, object]:
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty directory: {output}")
     output.mkdir(parents=True, exist_ok=True)
-    files = _source_files()
+    commit = _git_commit()
+    repository = output / "repo-snapshot"
+    snapshot_sha256 = build_snapshot(ROOT, commit, repository)
+    files = sorted(repository.rglob("*.py"))
     previous = _previous_queries()
     candidates = [
         candidate
-        for candidate in _collect_candidates(files)
+        for candidate in _collect_candidates(files, repository)
         if candidate.query not in previous and _question(candidate) not in previous
     ]
     pools = {
@@ -313,22 +324,22 @@ def build(output: Path) -> dict[str, object]:
     draft_heldout = _balanced_take(pools, DRAFT_HELDOUT_COUNT)
     combined = [*pilot, *calibration, *draft_heldout]
     _assert_static_audit(combined, candidates)
-    commit = _git_commit()
     answer_pool = sorted({candidate.answer for candidate in candidates})
     record = {
         "schema_version": "0.1",
         "status": "draft_heldout_not_frozen",
         "repository_commit": commit,
+        "snapshot_sha256": snapshot_sha256,
         "seed": SEED,
         "source_file_count": len(files),
         "prior_workload_queries_excluded": len(previous),
         "eligible_candidate_count": len(candidates),
         "splits": {
             "pilot": _write_split(
-                output, "pilot", pilot, files, commit, answer_pool
+                output, "pilot", pilot, files, commit, answer_pool, snapshot_sha256
             ),
             "calibration": _write_split(
-                output, "calibration", calibration, files, commit, answer_pool
+                output, "calibration", calibration, files, commit, answer_pool, snapshot_sha256
             ),
             "draft_heldout_pool": _write_split(
                 output,
@@ -337,6 +348,7 @@ def build(output: Path) -> dict[str, object]:
                 files,
                 commit,
                 answer_pool,
+                snapshot_sha256,
             ),
         },
         "separation": {
