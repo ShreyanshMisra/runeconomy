@@ -50,22 +50,22 @@ class PytestEvaluatorTests(unittest.TestCase):
         with TemporaryDirectory() as raw:
             root = Path(raw)
             self._repo(root, "def test_a():\n    assert True\n\ndef test_b():\n    assert 1 == 1\n")
-            result = evaluate_output(spec, "", {"attempt_dir": str(root)})
+            result = evaluate_output(spec, "", {"attempt_dir": str(root)}, allow_exec=True)
             self.assertTrue(result.success)
             self.assertEqual(result.details["tests"], 2)
         with TemporaryDirectory() as raw:
             root = Path(raw)
             self._repo(root, "def test_a():\n    assert True\n\ndef test_b():\n    assert False\n")
-            result = evaluate_output(spec, "", {"attempt_dir": str(root)})
+            result = evaluate_output(spec, "", {"attempt_dir": str(root)}, allow_exec=True)
             self.assertFalse(result.success)
             self.assertEqual(result.score, 0.5)
         with TemporaryDirectory() as raw:
             root = Path(raw)
             self._repo(root, "x = 1\n")
             with self.assertRaises(EvaluatorInfrastructureError):
-                evaluate_output(spec, "", {"attempt_dir": str(root)})
+                evaluate_output(spec, "", {"attempt_dir": str(root)}, allow_exec=True)
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output(spec, "", {})
+            evaluate_output(spec, "", {}, allow_exec=True)
         self.assertTrue(is_executable_evaluator(spec))
 
 
@@ -86,13 +86,13 @@ class TrajectoryEvaluatorTests(unittest.TestCase):
             for extra, expected in cases:
                 with self.subTest(extra=extra):
                     spec = {"kind": "tool_trajectory", **extra}
-                    self.assertEqual(evaluate_output(spec, "", context).success, expected)
+                    self.assertEqual(evaluate_output(spec, "", context, allow_exec=True).success, expected)
         self.assertFalse(is_executable_evaluator({"kind": "tool_trajectory", "expected": []}))
 
     def test_output_json_source_and_validation(self) -> None:
         spec = {"kind": "tool_trajectory", "source": "output_json", "expected": ["lookup"], "match": "exact"}
         output = json.dumps({"tool_calls": [{"function": {"name": "lookup"}}]})
-        self.assertTrue(evaluate_output(spec, output, {}).success)
+        self.assertTrue(evaluate_output(spec, output, {}, allow_exec=True).success)
         for bad in (
             {"kind": "tool_trajectory"},
             {"kind": "tool_trajectory", "expected": ["a"], "match": "fuzzy"},
@@ -157,8 +157,8 @@ class LLMJudgeTests(unittest.TestCase):
             raw_record = json.dumps(record).encode()
             path.write_bytes(raw_record)
             spec = self._spec(path, "sha256:" + hashlib.sha256(raw_record).hexdigest())
-            good = evaluate_output(spec, "good", {"task": {"input": "q"}})
-            bad = evaluate_output(spec, "bad", {"task": {"input": "q"}})
+            good = evaluate_output(spec, "good", {"task": {"input": "q"}}, allow_exec=True)
+            bad = evaluate_output(spec, "bad", {"task": {"input": "q"}}, allow_exec=True)
             self.assertTrue(good.success)
             self.assertFalse(bad.success)
             self.assertEqual(good.details["judge_model_reported"], "judge-model-2026-01")
@@ -167,12 +167,12 @@ class LLMJudgeTests(unittest.TestCase):
 
             strict = self._spec(path, spec["calibration"]["sha256"], min_kappa=0.99)
             with self.assertRaises(EvaluatorInfrastructureError):
-                evaluate_output(strict, "good", {})
+                evaluate_output(strict, "good", {}, allow_exec=True)
             with self.assertRaises(EvaluatorInfrastructureError):
-                evaluate_output(self._spec(path, "sha256:" + "1" * 64), "good", {})
+                evaluate_output(self._spec(path, "sha256:" + "1" * 64), "good", {}, allow_exec=True)
             _Judge.model = "a-different-model"
             with self.assertRaises(EvaluatorInfrastructureError):
-                evaluate_output(spec, "good", {})
+                evaluate_output(spec, "good", {}, allow_exec=True)
 
     def test_uncalibrated_or_pairwise_judges_are_rejected(self) -> None:
         with self.assertRaises(EvaluatorError):
@@ -193,6 +193,14 @@ class ExternalFormatTests(unittest.TestCase):
     def tearDown(self) -> None:
         sys.path.remove(str(FIXTURES))
 
+    def test_python_assertions_treat_template_markers_as_literal_text(self) -> None:
+        spec = {"kind": "promptfoo", "assert": [{"type": "python", "value": "output == '{{expected}}'"}]}
+        context = {"task": {"expected": "example"}}
+        with self.assertRaises(EvaluatorError):
+            evaluate_output(spec, "example", context)
+        self.assertFalse(evaluate_output(spec, "example", context, allow_exec=True).success)
+        self.assertTrue(evaluate_output(spec, "{{expected}}", context, allow_exec=True).success)
+
     def test_promptfoo_assertions_run_unchanged(self) -> None:
         spec = {
             "kind": "promptfoo",
@@ -205,32 +213,32 @@ class ExternalFormatTests(unittest.TestCase):
             ],
         }
         context = {"task": {"expected": "rollback_release"}}
-        self.assertTrue(evaluate_output(spec, "rollback_release", context).success)
-        failed = evaluate_output(spec, "rollback_other", context)
+        self.assertTrue(evaluate_output(spec, "rollback_release", context, allow_exec=True).success)
+        failed = evaluate_output(spec, "rollback_other", context, allow_exec=True)
         self.assertFalse(failed.success)
         self.assertEqual([item["pass"] for item in failed.details["assertions"]], [False, True, True, False, True])
         self.assertTrue(is_executable_evaluator(spec))
         self.assertFalse(is_executable_evaluator({"kind": "promptfoo", "assert": [{"type": "equals", "value": "x"}]}))
         json_spec = {"kind": "promptfoo", "assert": [{"type": "is-json", "value": {"type": "object", "required": ["a"]}}]}
-        self.assertTrue(evaluate_output(json_spec, '{"a": 1}', {}).success)
-        self.assertFalse(evaluate_output(json_spec, '{"b": 1}', {}).success)
+        self.assertTrue(evaluate_output(json_spec, '{"a": 1}', {}, allow_exec=True).success)
+        self.assertFalse(evaluate_output(json_spec, '{"b": 1}', {}, allow_exec=True).success)
         with self.assertRaises(EvaluatorError):
             validate_evaluator_spec({"kind": "promptfoo", "assert": [{"type": "llm-rubric", "value": "x"}]})
 
     def test_braintrust_scorers_run_unchanged(self) -> None:
         context = {"task": {"input": "q", "expected": "rollback"}}
-        exact = evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:ExactMatch"}, "rollback", context)
+        exact = evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:ExactMatch"}, "rollback", context, allow_exec=True)
         self.assertTrue(exact.success)
         self.assertEqual(exact.details["scorer"], "ExactMatch")
-        self.assertTrue(evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:AsyncPrefix"}, "ro", context).success)
-        number = evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:plain_number", "threshold": 0.8}, "x", context)
+        self.assertTrue(evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:AsyncPrefix"}, "ro", context, allow_exec=True).success)
+        number = evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:plain_number", "threshold": 0.8}, "x", context, allow_exec=True)
         self.assertFalse(number.success)
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:Abstains"}, "x", context)
+            evaluate_output({"kind": "braintrust", "scorer": "braintrust_scorers:Abstains"}, "x", context, allow_exec=True)
 
     @unittest.skipUnless(__import__("importlib").util.find_spec("autoevals"), "autoevals is not installed")
     def test_real_autoevals_scorer(self) -> None:  # pragma: no cover - optional dependency
-        result = evaluate_output({"kind": "braintrust", "scorer": "autoevals:ExactMatch"}, "a", {"task": {"expected": "a"}})
+        result = evaluate_output({"kind": "braintrust", "scorer": "autoevals:ExactMatch"}, "a", {"task": {"expected": "a"}}, allow_exec=True)
         self.assertTrue(result.success)
 
     def test_inspect_ai_spec_validation(self) -> None:
@@ -249,34 +257,34 @@ class ExternalFormatTests(unittest.TestCase):
     def test_inspect_ai_missing_package_is_unevaluable(self) -> None:
         with patch.dict(sys.modules, {"inspect_ai": None, "inspect_ai.model": None}):
             with self.assertRaises(EvaluatorInfrastructureError):
-                evaluate_output({"kind": "inspect_ai", "scorer": "inspect_ai.scorer:includes"}, "x", {"task": {"target": "x"}})
+                evaluate_output({"kind": "inspect_ai", "scorer": "inspect_ai.scorer:includes"}, "x", {"task": {"target": "x"}}, allow_exec=True)
 
     @unittest.skipUnless(__import__("importlib").util.find_spec("inspect_ai"), "inspect_ai is not installed")
     def test_inspect_ai_scorers_run_unchanged(self) -> None:  # pragma: no cover - optional dependency
         context = {"task": {"input": "Which function rolls back?", "target": "rollback_release"}}
         builtin = {"kind": "inspect_ai", "scorer": "inspect_ai.scorer:includes"}
-        passed = evaluate_output(builtin, "It is rollback_release.", context)
+        passed = evaluate_output(builtin, "It is rollback_release.", context, allow_exec=True)
         self.assertTrue(passed.success)
         self.assertEqual(passed.details["value"], "C")
-        self.assertFalse(evaluate_output(builtin, "deploy_release", context).success)
-        self.assertTrue(evaluate_output({"kind": "inspect_ai", "scorer": "inspect_ai.scorer:match"}, "rollback_release", context).success)
+        self.assertFalse(evaluate_output(builtin, "deploy_release", context, allow_exec=True).success)
+        self.assertTrue(evaluate_output({"kind": "inspect_ai", "scorer": "inspect_ai.scorer:match"}, "rollback_release", context, allow_exec=True).success)
         listed = {"task": {"target": ["a", "rollback_release"]}}
-        self.assertTrue(evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:graded"}, "rollback_release", listed).success)
+        self.assertTrue(evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:graded"}, "rollback_release", listed, allow_exec=True).success)
         partial = {"kind": "inspect_ai", "scorer": "inspect_scorers:graded"}
-        self.assertFalse(evaluate_output(partial, "maybe", listed).success)
-        lowered = evaluate_output({**partial, "threshold": 0.5}, "maybe", listed)
+        self.assertFalse(evaluate_output(partial, "maybe", listed, allow_exec=True).success)
+        lowered = evaluate_output({**partial, "threshold": 0.5}, "maybe", listed, allow_exec=True)
         self.assertTrue(lowered.success)
         self.assertEqual(lowered.score, 0.5)
         keyed = {"kind": "inspect_ai", "scorer": "inspect_scorers:by_key"}
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output(keyed, "rollback_release", context)
-        self.assertTrue(evaluate_output({**keyed, "value_key": "exact"}, "rollback_release", context).success)
+            evaluate_output(keyed, "rollback_release", context, allow_exec=True)
+        self.assertTrue(evaluate_output({**keyed, "value_key": "exact"}, "rollback_release", context, allow_exec=True).success)
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:explodes"}, "x", context)
+            evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:explodes"}, "x", context, allow_exec=True)
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output(builtin, "x", {"task": {"input": "q"}})
+            evaluate_output(builtin, "x", {"task": {"input": "q"}}, allow_exec=True)
         with self.assertRaises(EvaluatorInfrastructureError):
-            evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:missing"}, "x", context)
+            evaluate_output({"kind": "inspect_ai", "scorer": "inspect_scorers:missing"}, "x", context, allow_exec=True)
 
     def test_external_evaluators_gate_an_agent_process_run(self) -> None:
         from tests.test_comparison import AGENT
@@ -291,14 +299,18 @@ class ExternalFormatTests(unittest.TestCase):
                 ]}),
                 encoding="utf-8",
             )
+            # file:// assertions resolve inside the evaluator spec's directory.
+            (root / "promptfoo_assert.py").write_bytes((FIXTURES / "promptfoo_assert.py").read_bytes())
             for name, spec in (
                 ("promptfoo.json", {"kind": "promptfoo", "assert": [
-                    {"type": "python", "value": f"file://{FIXTURES / 'promptfoo_assert.py'}"}]}),
+                    {"type": "python", "value": "file://promptfoo_assert.py"}]}),
                 ("braintrust.json", {"kind": "braintrust", "scorer": "braintrust_scorers:ExactMatch"}),
             ):
                 (root / name).write_text(json.dumps(spec), encoding="utf-8")
                 with self.subTest(format=name):
                     result = run_comparison(
+                        allow_exec_agents=True,
+                        allow_exec_evaluators=True,
                         baseline_command=f"{sys.executable} {root / 'agent.py'}",
                         candidate_command=f"{sys.executable} {root / 'agent.py'}",
                         dataset_path=root / "tasks.json",

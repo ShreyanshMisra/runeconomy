@@ -221,7 +221,8 @@ class HostedVersusSelfHostedExampleTests(unittest.TestCase):
         workspace = directory / "experiment"
         results = directory / "results"
         quiet = contextlib.redirect_stdout(io.StringIO())
-        with patch.dict(os.environ, environment or self.environment), quiet:
+        supplied = environment or self.environment
+        with patch.dict(os.environ, {**supplied, "RUNECONOMY_PASSTHROUGH_ENV": ",".join(supplied)}), quiet:
             commands = [
                 [
                     "experiment", "init", "--mode", "agent-process",
@@ -243,7 +244,7 @@ class HostedVersusSelfHostedExampleTests(unittest.TestCase):
                     ),
                 ],
                 ["experiment", "validate", str(workspace)],
-                ["experiment", "run", str(workspace), "--output", str(results)],
+                ["experiment", "run", str(workspace), "--allow-exec-agents", "--allow-exec-evaluators", "--output", str(results)],
             ]
             for command in commands:
                 self.assertEqual(main(command), 0, command)

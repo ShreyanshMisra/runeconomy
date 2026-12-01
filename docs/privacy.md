@@ -79,3 +79,28 @@ runeconomy.report.generation
 Human explanations and next actions may improve over time. The code is the
 stable value to include in an issue or automation. JSON output exposes the code
 separately from mutable prose.
+
+## Child process environment and file permissions
+
+Agents, executable evaluators and `proxy --attempt` children start with an
+allowlisted environment, not a copy of yours. It includes `PATH`, `HOME`,
+`USER`, `LOGNAME`, `SHELL`, `TERM`, `TZ`, `LANG`, `TMPDIR`, Python variables
+(`VIRTUAL_ENV`, `CONDA_PREFIX`, `PYTHONPATH`, `PYTHONIOENCODING`,
+`PYTHONUTF8`), CA bundle paths (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`), proxy variables
+(`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase forms), `VLLM_BASE_URL`,
+the Windows essentials (`SYSTEMROOT`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA`, `COMSPEC`, `PATHEXT`, `WINDIR` and similar), and any name
+starting with `LC_`, `XDG_`, `UV_` or `RUNECONOMY_`. `XDG_` and `UV_` names that
+look like secrets (containing TOKEN, PASSWORD, SECRET, CREDENTIAL, KEY or AUTH)
+are dropped. Proxy URLs can embed credentials and are still passed.
+
+Credentials such as `OPENAI_API_KEY` are not passed. Name the variables a
+child needs in `RUNECONOMY_PASSTHROUGH_ENV` (comma-separated).
+
+`preregistration.json` and workspace and result artifacts are written with mode
+`0600` atomically. Attempt directories use `0700`. Full proxy capture is the
+default and prints a notice recommending `--payload-capture digest_only`.
+Outbound requests accept only http and https, refuse link-local and
+cloud-metadata destinations, and do not follow redirects that leave the origin
+when the request carries credentials.

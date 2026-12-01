@@ -23,12 +23,21 @@ runeconomy experiment init --mode agent-process \
 
 runeconomy experiment validate experiment/
 runeconomy experiment plan experiment/
-runeconomy experiment run experiment/ --output results/
+runeconomy experiment run experiment/ --output results/ --allow-exec-agents
 runeconomy experiment report results/result.json --output report.html --open
 ```
 
+`experiment run` on an agent-process workspace requires `--allow-exec-agents`
+after you review the baseline and candidate commands. Agent processes receive
+an allowlisted environment. Pass credentials by naming them in
+`RUNECONOMY_PASSTHROUGH_ENV` (see [privacy](privacy.md)).
+
 `runeconomy compare` remains a compatibility wrapper for existing automation.
-It emits a migration notice. New integrations should use the workspace workflow.
+It emits a migration notice. Its explicit `--baseline` and `--candidate`
+arguments count as consent to run those commands, but an executable evaluator
+still needs `--allow-exec-evaluators`. New integrations should use the
+workspace workflow. For a quick directional check, use
+`runeconomy quick-verify` ([CLI reference](cli-reference.md)).
 
 Agent-process manifest schema `0.2` adds the explicit optimization target,
 latency semantics, and latency margin. Schema `0.1` remains readable and maps

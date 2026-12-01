@@ -113,6 +113,8 @@ class WorkflowTrackerTests(unittest.TestCase):
             (root / "evaluator.py").write_text(textwrap.dedent(EVALUATOR), encoding="utf-8")
             (root / "tasks.json").write_text(json.dumps({"tasks": [{"task_id": "a", "expected": "x"}]}))
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {root / 'agent.py'}",
                 candidate_command=f"{sys.executable} {root / 'agent.py'}",
                 dataset_path=root / "tasks.json",
@@ -173,6 +175,8 @@ class StepRoleIdentityTests(unittest.TestCase):
         command = f"{sys.executable} {agent} {' '.join(flags)}"
         name = "-".join(flags)
         result = run_comparison(
+            allow_exec_agents=True,
+            allow_exec_evaluators=True,
             baseline_command=command, candidate_command=command,
             dataset_path=root / "tasks.json", evaluator_path=root / "evaluator.py",
             output_path=root / f"{name}.json", artifacts_dir=root / f"{name}-artifacts",

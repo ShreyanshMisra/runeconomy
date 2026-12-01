@@ -9,7 +9,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from ..backends import BackendProbeError
+from ..backends import BackendProbeError, refused_probe
+from ..safe_http import SafeHTTPError, safe_urlopen
 from ..startup import StartupRetry
 
 
@@ -61,10 +62,12 @@ def get(
     retry = startup or StartupRetry(0)
     while True:
         try:
-            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            with safe_urlopen(request, timeout=timeout_seconds) as response:
                 raw = response.read()
                 status = response.status
             break
+        except SafeHTTPError as exc:
+            raise refused_probe(exc, path) from exc
         except urllib.error.HTTPError as exc:
             exc.read(2048)
             if exc.code in {502, 503} and retry.available():
@@ -135,7 +138,9 @@ def post(
     if api_key:
         request.add_unredirected_header("Authorization", f"Bearer {api_key}")
     try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+        with safe_urlopen(request, timeout=timeout_seconds) as response:
             return response.status, response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(2048).decode("utf-8", errors="replace")
+    except SafeHTTPError as exc:
+        raise refused_probe(exc, path) from exc

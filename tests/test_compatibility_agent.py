@@ -232,6 +232,8 @@ class CompatibilityAgentTests(unittest.TestCase):
                 clear=False,
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=(
                         f"{sys.executable} {agent} --metadata-position prefix"
                     ),
@@ -294,6 +296,8 @@ class CompatibilityAgentTests(unittest.TestCase):
                 clear=False,
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=(
                         f"{sys.executable} {agent} --metadata-position prefix"
                     ),
@@ -353,6 +357,8 @@ class CompatibilityAgentTests(unittest.TestCase):
                 clear=False,
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=(
                         f"{sys.executable} "
                         f"{ROOT / 'examples/compatibility/agent.py'} "

@@ -113,10 +113,23 @@ arguments or changed bound files (including manifest, dataset or evaluator)
 require a fresh estimate and approval. Preserve this boundary even if shell
 execution is available.
 
-For an approved held-out run through the standalone CLI:
+In MCP, `run_experiment` defaults to `require_frozen: true`. Pass
+`require_frozen: false` only for an exploratory run. Agent commands need
+`allow_exec_agents: true` and executable evaluators need
+`allow_exec_evaluators: true`, each after the operator reviews them. Launch
+the server with `runeconomy mcp --root DIR` to confine path arguments, and with
+`--doctor-endpoint BASE_URL KEY_ENV` to enable `doctor`. Approval tokens also
+bind agent scripts, `llm_judge` calibration files and freeze state.
+
+Agents and executable evaluators run with an allowlisted environment.
+Credentials such as `OPENAI_API_KEY` reach them only if named in
+`RUNECONOMY_PASSTHROUGH_ENV` (comma-separated).
+
+For an approved held-out run through the standalone CLI (agent-process
+workspaces need `--allow-exec-agents`):
 
 ```bash
-runeconomy experiment run experiment/ --output results/ --require-frozen --json
+runeconomy experiment run experiment/ --output results/ --require-frozen --allow-exec-agents --json
 runeconomy experiment report results/result.json --output report.html --json
 ```
 

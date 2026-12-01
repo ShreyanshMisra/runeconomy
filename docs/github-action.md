@@ -7,7 +7,7 @@ into `.github/workflows/` and limit `paths` to the prompts, tools and serving
 configuration whose changes should be verified.
 
 ```yaml
-- uses: ShreyanshMisra/runeconomy@v0.3.0
+- uses: ShreyanshMisra/runeconomy@v0.4.0
   with:
     workspace: experiment
     mode: frozen            # or: compatibility
@@ -20,8 +20,9 @@ configuration whose changes should be verified.
 | `mode` | `frozen` | `frozen` runs with `--require-frozen` and reports the verdict. `compatibility` runs an unfrozen trial of the agent contract and makes no verdict claim. |
 | `require-verified` | `false` | Fail the job unless a frozen run is `verified` |
 | `comment` | `true` | Create or update the marked verdict comment on the pull request |
+| `allow-exec-agents` | `false` | Allow reviewed workspace agent commands |
 | `allow-exec-evaluators` | `false` | Allow python and command evaluators |
-| `runeconomy-version` | `runeconomy==0.3.0` | Package specifier, `.` installs the checked-out repository |
+| `runeconomy-version` | Action source directory | Package specifier supporting agent execution permissions, `.` installs the checked-out repository |
 
 The Action has three outputs:
 
@@ -40,6 +41,12 @@ The verdict table is also written to the job summary.
   manifest, dataset, evaluator or a `--lock` file fails with
   `runeconomy.freeze.drift` before anything runs. To change a design, add a
   new workspace with a new freeze in that pull request.
+- Agent commands need `allow-exec-agents: "true"` and run with a restricted
+  environment. Credentials reach them only when the workflow sets
+  `RUNECONOMY_PASSTHROUGH_ENV` to their names. The Action checks that the
+  installed CLI supports agent execution controls.
+- The pull request comment escapes Markdown and HTML from result fields. It is
+  posted only to the workflow's own `github.api_url`.
 - Inputs reach shell steps only through environment variables, never through
   template expansion inside scripts.
 - The comment needs `pull-requests: write`. Nothing else is written to the

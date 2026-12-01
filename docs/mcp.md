@@ -1,5 +1,14 @@
 # MCP server
 
+Start the server with `runeconomy mcp --root PATH` to resolve tool path
+arguments relative to that directory. For an authenticated doctor probe, add
+`--doctor-endpoint BASE_URL KEY_ENV` when launching the server. Use a dash
+for an anonymous endpoint. Each doctor call must match that configuration.
+Runs require an intact freeze by default. Set `require_frozen` to false
+for an exploratory run. Reviewed agent commands and executable evaluators
+require independent opt-ins via `allow_exec_agents` and `allow_exec_evaluators`.
+
+
 `runeconomy mcp` serves RunEconomy as Model Context Protocol tools over stdio.
 A coding agent can then take a repository from evidence to a frozen, executed
 and reported experiment without editing JSON.

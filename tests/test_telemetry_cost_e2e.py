@@ -278,7 +278,7 @@ class AgentCostModelTests(unittest.TestCase):
             )
             stdout, stderr = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = main(["experiment", "run", str(workspace), "--output", str(root / "results"), "--json"])
+                code = main(["experiment", "run", str(workspace), "--allow-exec-agents", "--allow-exec-evaluators", "--output", str(root / "results"), "--json"])
             self.assertEqual(code, 0, stderr.getvalue())
             result = json.loads((root / "results" / "result.json").read_text(encoding="utf-8"))
         self.assertEqual(result["design"]["cost_model"]["model"], GPU_COST_MODEL)

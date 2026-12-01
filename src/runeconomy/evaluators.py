@@ -11,6 +11,7 @@ from typing import Any, Mapping
 
 import jsonschema
 
+from .child_environment import child_environment
 from .evaluator_kinds import EXTENDED_KINDS, evaluate_extended, is_executable, validate_extended
 
 
@@ -139,9 +140,11 @@ def _coerce_python_result(result: Any) -> tuple[bool, float, dict[str, Any]]:
 
 
 def evaluate_output(
-    spec: Mapping[str, Any], output_text: str | None, context: Mapping[str, Any]
+    spec: Mapping[str, Any], output_text: str | None, context: Mapping[str, Any], *, allow_exec: bool = False
 ) -> EvaluationResult:
     validated = validate_evaluator_spec(dict(spec))
+    if is_executable_evaluator(validated) and not allow_exec:
+        raise EvaluatorError("executable evaluator requires explicit permission")
     kind = validated["kind"]
     if output_text is None:
         return EvaluationResult(False, kind, 0.0, {"reason": "no_output_text"})
@@ -214,6 +217,7 @@ def evaluate_output(
         try:
             completed = subprocess.run(
                 validated["argv"],
+                env=child_environment(),
                 input=output_text,
                 text=True,
                 capture_output=True,
@@ -239,7 +243,7 @@ def evaluate_output(
         return EvaluationResult(success, kind, score, details)
 
     child_results = [
-        evaluate_output(child, output_text, context)
+        evaluate_output(child, output_text, context, allow_exec=allow_exec)
         for child in validated["evaluators"]
     ]
     success = all(result.success for result in child_results)

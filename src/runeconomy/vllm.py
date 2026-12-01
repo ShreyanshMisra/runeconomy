@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Iterator, Mapping
 
+from .safe_http import STREAM_MAX_BYTES, SafeHTTPError, safe_urlopen
 from .startup import StartupRetry
 
 
@@ -47,6 +48,8 @@ def _interrupted_connection(action: str) -> Iterator[None]:
 
     try:
         yield
+    except SafeHTTPError as exc:
+        raise VLLMError(f"the vLLM request was refused while {action}: {exc}") from exc
     except (TimeoutError, ConnectionError, http.client.HTTPException) as exc:
         reason = "timed out" if isinstance(exc, TimeoutError) else "was interrupted"
         raise VLLMError(
@@ -206,8 +209,10 @@ class VLLMClient:
         while True:
             try:
                 with _interrupted_connection(f"opening {path}"):
-                    return urllib.request.urlopen(
-                        request, timeout=self.timeout_seconds
+                    return safe_urlopen(
+                        request,
+                        timeout=self.timeout_seconds,
+                        max_bytes=STREAM_MAX_BYTES,
                     )
             except urllib.error.HTTPError as exc:
                 if exc.code in {502, 503} and startup.available():

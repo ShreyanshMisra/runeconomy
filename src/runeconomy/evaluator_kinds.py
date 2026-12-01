@@ -42,7 +42,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib
-import importlib.util
 import inspect
 import json
 import math
@@ -57,6 +56,9 @@ import xml.etree.ElementTree as ElementTree
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+from .child_environment import child_environment
+from .safe_http import safe_urlopen
 
 
 EXTENDED_KINDS = ("pytest", "tool_trajectory", "llm_judge", "promptfoo", "braintrust", "inspect_ai")
@@ -240,7 +242,10 @@ def _pytest(spec: Mapping[str, Any], output_text: str, context: Mapping[str, Any
     attempt_dir = context.get("attempt_dir")
     if not isinstance(attempt_dir, str):
         raise _infrastructure("the pytest evaluator needs an agent-process attempt directory")
-    workdir = Path(attempt_dir) / spec.get("workdir", ".")
+    root = Path(attempt_dir).resolve()
+    workdir = (root / spec.get("workdir", ".")).resolve()
+    if not workdir.is_relative_to(root):
+        raise _infrastructure("pytest workdir must be inside the attempt")
     if not workdir.is_dir():
         raise _infrastructure("the pytest working directory does not exist in the attempt")
     selected: list[str] = []
@@ -248,16 +253,36 @@ def _pytest(spec: Mapping[str, Any], output_text: str, context: Mapping[str, Any
         value = _task(context).get(spec["tests_field"])
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise _infrastructure(f"task.{spec['tests_field']} must list pytest node IDs")
-        selected = list(value)
+        for node_id in value:
+            filename = node_id.split("::", 1)[0]
+            if not filename or node_id.startswith(("-", "@")) or not (workdir / filename).resolve().is_relative_to(workdir):
+                raise _infrastructure("pytest node IDs must select tests inside the working directory")
+            selected.append(node_id)
+    flags = []
+    args = iter(spec.get("args", ["-q"]))
+    for argument in args:
+        if argument in {"-q", "-x", "-v", "-vv"}:
+            flags.append(argument)
+        elif argument in {"-k", "--maxfail"}:
+            operand = next(args, "")
+            if not operand or operand.startswith(("-", "@")) or (argument == "--maxfail" and not operand.isdecimal()):
+                raise _infrastructure("invalid pytest option value")
+            flags.extend((argument, operand))
+        elif argument.startswith("--maxfail=") and argument.split("=", 1)[1].isdecimal():
+            flags.append(argument)
+        elif argument and not argument.startswith(("-", "@")) and (workdir / argument.split("::", 1)[0]).resolve().is_relative_to(workdir):
+            selected.append(argument)
+        else:
+            raise _infrastructure("unsupported pytest option or test path")
     with tempfile.TemporaryDirectory(prefix="runeconomy-pytest-") as scratch:
         report = Path(scratch) / "junit.xml"
         command = [
             sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={report}",
-            *spec.get("args", ["-q"]), *selected,
+            *flags, "--", *selected,
         ]
         try:
             completed = subprocess.run(
-                command, cwd=workdir, capture_output=True, text=True,
+                command, env=child_environment(), cwd=workdir, capture_output=True, text=True,
                 timeout=float(spec.get("timeout_seconds", 600)), check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -396,7 +421,7 @@ def judge_once(
     context: Mapping[str, Any],
     *,
     environment: Mapping[str, str] | None = None,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] = safe_urlopen,
 ) -> dict[str, Any]:
     environment = os.environ if environment is None else environment
     judge = spec["judge"]
@@ -565,26 +590,28 @@ def _render(value: Any, variables: Mapping[str, Any]) -> Any:
     return value
 
 
-def _python_assertion(value: Any, output: str, context: dict[str, Any]) -> Any:
-    if isinstance(value, str) and value.startswith("file://"):
-        reference = value[len("file://") :]
-        path_text, _, function_name = reference.partition(":")
-        path = Path(path_text)
-        loaded = importlib.util.spec_from_file_location(f"runeconomy_promptfoo_{path.stem}", path)
-        if loaded is None or loaded.loader is None:
-            raise _infrastructure("cannot load the Promptfoo python assertion file")
-        module = importlib.util.module_from_spec(loaded)
-        loaded.loader.exec_module(module)
-        function = getattr(module, function_name or "get_assert", None)
-        if not callable(function):
-            raise _infrastructure("the Promptfoo python assertion defines no get_assert")
-        return function(output, context)
-    # Inline Promptfoo python assertions are expressions over `output` and
-    # `context`, exactly as Promptfoo evaluates them. Specs containing python
-    # assertions are executable evaluators (see is_executable), so they run
-    # only with --allow-exec-evaluators, the same trust as `python` and
-    # `command` evaluators. Never accept them from untrusted manifests.
-    return eval(str(value), {"__builtins__": __builtins__}, {"output": output, "context": context})  # noqa: S307
+def _evaluator_root(context: Mapping[str, Any]) -> Path:
+    """Directory that Promptfoo ``file://`` assertions resolve against.
+
+    The evaluator spec's directory when the caller knows it, else the
+    current working directory.
+    """
+
+    root = context.get("evaluator_root")
+    return Path(root).resolve() if isinstance(root, str) and root else Path.cwd().resolve()
+
+
+def _python_assertion(value: Any, output: str, context: dict[str, Any], root: Path | None = None) -> Any:
+    worker = Path(__file__).with_name("promptfoo_worker.py")
+    root = Path.cwd().resolve() if root is None else root
+    result = subprocess.run(
+        [sys.executable, "-I", str(worker)],
+        input=json.dumps({"assertion": value, "output": output, "context": context, "root": str(root)}),
+        cwd=root, env=child_environment(), text=True, capture_output=True, timeout=30, check=False,
+    )
+    if result.returncode:
+        raise _infrastructure("Promptfoo Python assertion failed in its worker")
+    return json.loads(result.stdout)
 
 
 def _promptfoo_result(raw: Any, threshold: float | None) -> tuple[bool, float, str]:
@@ -604,14 +631,16 @@ def _promptfoo_result(raw: Any, threshold: float | None) -> tuple[bool, float, s
     raise _infrastructure("a Promptfoo assertion returned an unsupported value")
 
 
-def _promptfoo_check(item: Mapping[str, Any], output: str, variables: Mapping[str, Any], context: dict[str, Any]) -> tuple[bool, float, str]:
+def _promptfoo_check(
+    item: Mapping[str, Any], output: str, variables: Mapping[str, Any], context: dict[str, Any], root: Path | None = None
+) -> tuple[bool, float, str]:
     kind = item["type"]
     base = _base_type(kind)
-    value = _render(item.get("value"), variables)
+    value = item.get("value") if base == "python" else _render(item.get("value"), variables)
     threshold = item.get("threshold")
     if base == "python":
         try:
-            passed, score, reason = _promptfoo_result(_python_assertion(value, output, context), threshold)
+            passed, score, reason = _promptfoo_result(_python_assertion(value, output, context, root), threshold)
         except Exception as exc:
             if isinstance(exc, _errors()[0]):
                 raise
@@ -668,10 +697,11 @@ def _promptfoo(spec: Mapping[str, Any], output_text: str, context: Mapping[str, 
     variables = task.get(spec["vars_field"]) if spec.get("vars_field") else task
     variables = variables if isinstance(variables, Mapping) else {}
     promptfoo_context = {"vars": dict(variables), "test": {"vars": dict(variables)}, "prompt": task.get("prompt")}
+    root = _evaluator_root(context)
     results = []
     weighted = total = 0.0
     for item in spec["assert"]:
-        passed, score, reason = _promptfoo_check(item, output_text, variables, promptfoo_context)
+        passed, score, reason = _promptfoo_check(item, output_text, variables, promptfoo_context, root)
         weight = float(item.get("weight", 1.0))
         weighted += weight * score
         total += weight

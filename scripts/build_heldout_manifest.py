@@ -34,6 +34,10 @@ FROZEN_EXCERPTS = {
     ),
 }
 FROZEN_HELDOUT_CONTEXTS = {
+    ("src/runeconomy/cli.py", "_write_json"): (
+        "SOURCE_CONTEXT_14",
+        "30ef83053e78b500d9dd8669be6a709b0854646297ef3fb24b902645d7d7a1c3",
+    ),
     ("src/runeconomy/cli.py", "_require_trusted_evaluators"): (
         "SOURCE_CONTEXT_16",
         "fdbb1be79b9af5db86b5ec15613cdf9da45da33699ee130bef96496be36907e7",

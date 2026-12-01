@@ -12,7 +12,7 @@ import secrets
 import statistics
 import threading
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Mapping, Protocol
@@ -403,6 +403,10 @@ class ExperimentManifest:
     # Optional versioned cost model (schema 0.4). It prices attempts for the
     # unit-economics metric gates and is part of the fingerprint when set.
     cost_model: dict[str, Any] | None = None
+    # Directory of the manifest file when loaded from disk. Promptfoo
+    # file:// assertions resolve and are confined there. Not part of the
+    # experiment's semantics, so it never enters a fingerprint.
+    evaluator_root: str | None = field(default=None, compare=False, repr=False)
 
     @classmethod
     def from_dict(cls, payload: Any) -> "ExperimentManifest":
@@ -842,6 +846,7 @@ class ExperimentManifest:
 
     def _fingerprint_payload(self) -> dict[str, Any]:
         payload = asdict(self)
+        payload.pop("evaluator_root", None)
         # Preserve hashes for manifests recorded before workflow grouping was
         # introduced. An absent optional field is not a semantic change.
         for case in payload["cases"]:
@@ -984,7 +989,7 @@ class ExperimentManifest:
                     f"observed {observed_digest}"
                 )
             constants[name] = document
-        return cls.from_dict(root)
+        return replace(cls.from_dict(root), evaluator_root=str(path.parent.resolve()))
 
 
 def _normalize_backend_fields(
@@ -2113,6 +2118,8 @@ def _evaluate_trial(
     repetition: int,
     trial_id: str,
     warmup: bool,
+    allow_exec_evaluators: bool,
+    evaluator_root: str | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool | None]:
     if case.evaluator is None:
         return None, None, None
@@ -2124,8 +2131,10 @@ def _evaluate_trial(
         "warmup": warmup,
         "response_status": captured.status,
     }
+    if evaluator_root is not None:
+        context["evaluator_root"] = evaluator_root
     try:
-        evaluated = evaluate_output(case.evaluator, captured.output_text, context)
+        evaluated = evaluate_output(case.evaluator, captured.output_text, context, allow_exec=allow_exec_evaluators)
     except EvaluatorError as exc:
         return None, {"kind": "evaluator_infrastructure_error", "message": str(exc)}, None
     return (
@@ -2178,7 +2187,8 @@ def static_arrival_schedule(manifest: ExperimentManifest) -> ArrivalSchedule:
 class _StaticTrialExecutor:
     """Replay one static unit (a case or an ordered workflow) per call."""
 
-    def __init__(self, manifest: ExperimentManifest, client: CaptureClient) -> None:
+    def __init__(self, manifest: ExperimentManifest, client: CaptureClient, *, allow_exec_evaluators: bool) -> None:
+        self.allow_exec_evaluators = allow_exec_evaluators
         self.manifest = manifest
         self.client = client
         self.units = _static_units(manifest)
@@ -2237,6 +2247,8 @@ class _StaticTrialExecutor:
             evaluation, evaluation_error, task_success = _evaluate_trial(
                 case,
                 captured,
+                allow_exec_evaluators=self.allow_exec_evaluators,
+                evaluator_root=self.manifest.evaluator_root,
                 variant=trial.variant,
                 repetition=trial.repetition,
                 trial_id=trial_id,
@@ -2333,6 +2345,7 @@ def _run_static_under_load(
     manifest: ExperimentManifest,
     client: CaptureClient,
     *,
+    allow_exec_evaluators: bool = False,
     checkpoint_path: Path | None,
     observers: tuple[Any, ...],
 ) -> tuple[ArrivalSchedule, list[dict[str, Any]], list[dict[str, Any]], Any]:
@@ -2358,7 +2371,7 @@ def _run_static_under_load(
     if manifest.execution.cache_treatment == "warm" and _can_reset(client):
         client.reset_prefix_cache(reset_external=manifest.execution.reset_external)
     runner = LoadRunner(
-        schedule, _StaticTrialExecutor(manifest, client), store=store, observers=observers
+        schedule, _StaticTrialExecutor(manifest, client, allow_exec_evaluators=allow_exec_evaluators), store=store, observers=observers
     )
     result = runner.run()
     trials: list[dict[str, Any]] = []
@@ -2378,6 +2391,7 @@ def run_experiment(
     manifest: ExperimentManifest,
     client: CaptureClient,
     *,
+    allow_exec_evaluators: bool = False,
     checkpoint_path: Path | None = None,
     resume: bool = False,
     observers: tuple[Any, ...] | list[Any] = (),
@@ -2391,6 +2405,8 @@ def run_experiment(
     is stored on the record as ``economics`` before any decision is made.
     """
 
+    if manifest.uses_executable_evaluators() and not allow_exec_evaluators:
+        raise ExperimentValidationError("review the executable evaluator and pass --allow-exec-evaluators")
     if manifest.execution.load is not None:
         if resume:
             raise ExperimentValidationError(
@@ -2401,6 +2417,7 @@ def run_experiment(
         schedule, trials, unit_records, load_result = _run_static_under_load(
             manifest,
             client,
+            allow_exec_evaluators=allow_exec_evaluators,
             checkpoint_path=checkpoint_path,
             observers=tuple(observers),
         )
@@ -2417,6 +2434,7 @@ def run_experiment(
     return _run_sequential_experiment(
         manifest,
         client,
+        allow_exec_evaluators=allow_exec_evaluators,
         checkpoint_path=checkpoint_path,
         resume=resume,
         attempt_economics=attempt_economics,
@@ -2427,6 +2445,7 @@ def _run_sequential_experiment(
     manifest: ExperimentManifest,
     client: CaptureClient,
     *,
+    allow_exec_evaluators: bool = False,
     checkpoint_path: Path | None,
     resume: bool,
     attempt_economics: Any,
@@ -2485,6 +2504,8 @@ def _run_sequential_experiment(
         evaluation, evaluation_error, task_success = _evaluate_trial(
             case,
             captured,
+            allow_exec_evaluators=allow_exec_evaluators,
+            evaluator_root=manifest.evaluator_root,
             variant=variant,
             repetition=repetition,
             trial_id=trial_id,

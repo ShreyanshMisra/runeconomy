@@ -66,7 +66,7 @@ def test_hosted_responses_stream():
                   "input_tokens": 10, "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 5}}}}]
     wire = b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in events)
     adapter = OpenAICompatAdapter("http://localhost/v1", api_dialect="responses")
-    with patch("urllib.request.urlopen", return_value=BytesIO(wire)) as post:
+    with patch("runeconomy.safe_http._transport", return_value=BytesIO(wire)) as post:
         capture = adapter.capture({"input": "hello", "model": "m", "max_output_tokens": 15})
     request = post.call_args.args[0]
     assert request.full_url.endswith("/v1/responses")

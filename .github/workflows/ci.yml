@@ -39,6 +39,17 @@ jobs:
           empty_tree="$(git hash-object -t tree /dev/null)"
           git diff --check "$empty_tree" HEAD
 
+  staging-gateway:
+    name: Staging gateway qualification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --release --locked --manifest-path gateway/Cargo.toml
+      - run: cargo build --release --locked --manifest-path gateway/Cargo.toml
+      - run: python3 gateway/qualify.py gateway/target/release/runeconomy-gateway
+
   site:
     name: Build and check documentation site
     runs-on: ubuntu-latest

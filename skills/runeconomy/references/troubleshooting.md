@@ -47,6 +47,19 @@ requested public claim. Add provenance before execution or narrow the claim.
 Keep the partial trace, status file, and classification. Never convert missing
 output into a successful or zero-latency attempt.
 
+## Execution refused or agent cannot authenticate
+
+"review the agent commands and pass --allow-exec-agents": review the commands,
+then add the flag (MCP `allow_exec_agents`, Action `allow-exec-agents`).
+Executable evaluators need `--allow-exec-evaluators`. If an agent loses its
+API key after upgrading to 0.4.0, children no longer inherit your environment:
+set `RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY` (comma-separated names).
+Proxy 403 `runeconomy_proxy_origin` means the client used a Host other than the
+proxy's loopback address. `runeconomy_proxy_route` means the route is outside
+the inference profile (`--allow-all-routes` on a trusted deployment). A freeze
+that refuses an external path needs the file moved into the project or named
+with `--lock`.
+
 ## Version mismatch
 
 Run `runeconomy --version` and use documentation from the matching release or

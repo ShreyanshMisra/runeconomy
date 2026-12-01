@@ -9,7 +9,7 @@ compatible backend.
 RunEconomy requires Python 3.11 or newer.
 
 ```bash
-python -m pip install runeconomy==0.3.0
+python -m pip install runeconomy==0.4.0
 runeconomy --version
 ```
 
@@ -141,6 +141,15 @@ evaluator, gates, private output locations and any design issues it reports.
 runeconomy experiment run experiment/ --output results/
 runeconomy experiment report results/result.json --output report.html --open
 ```
+
+An agent-process workspace runs your own agent commands, so it needs an
+explicit opt-in after you review them: add `--allow-exec-agents`. Executable
+evaluators (`python`, `command`, `pytest` and the others listed in
+[evaluators](evaluators.md)) need `--allow-exec-evaluators` in every mode.
+Agents and executable evaluators start with a restricted environment, not a
+copy of yours. Credentials such as `OPENAI_API_KEY` are not passed unless you
+name them in `RUNECONOMY_PASSTHROUGH_ENV` (comma-separated), for example
+`RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY`.
 
 For a held-out test, freeze the reviewed design before running and add
 `--require-frozen` to the run command. [Patch and freeze guide](json-contracts-patch-freeze.md).
