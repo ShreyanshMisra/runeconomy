@@ -247,6 +247,13 @@ class ReportTests(unittest.TestCase):
         )
         _assert_json_equivalent(self, sanitized, rebuilt)
 
+    def test_verdict_banner_leads_the_report(self) -> None:
+        rendered = render_demo_html(load_demo_result())
+        banner = rendered.index('class="verdict-banner verdict-banner-invalid"')
+        self.assertLess(banner, rendered.index(">Intervention Tested<"))
+        self.assertLess(banner, rendered.index(">Results<"))
+        self.assertIn('href="#verdict-heading"', rendered[banner:rendered.index(">Intervention Tested<")])
+
 
 if __name__ == "__main__":
     unittest.main()

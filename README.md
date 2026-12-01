@@ -2,165 +2,156 @@
 
 <!-- mcp-name: io.github.ShreyanshMisra/runeconomy -->
 
-**Your serving benchmark got faster. Did your agent still finish the task?**
+**Your inference got faster. Did your agent still finish the task?**
 
-RunEconomy is a local alpha CLI for inference engineers. Capture an agent’s
-OpenAI-compatible traffic with `runeconomy proxy` or import existing traces
-to see where time goes. Traces with explicit dependencies also show which
-calls sit on the workflow’s critical path. Then run the same tasks
-on a baseline and a candidate to test a change to the serving stack or agent.
-The read-only `doctor` probe and static replay support vLLM, SGLang and
-OpenAI-compatible endpoints. Hosted model identity is provider-declared.
+Request-level benchmarks such as `vllm bench serve` and GuideLLM measure
+tokens per second. Eval harnesses measure output accuracy. Neither tells you
+whether switching BF16 to FP8, moving from a hosted API to self-hosted vLLM, or
+pruning tools lowered your **cost per successful multi-step agent workflow**.
 
-Each experiment reports `verified`, `regression`, `inconclusive` or `invalid`.
-To verify a speedup, the run must clear the declared identity, completion,
-task-quality and performance checks.
+RunEconomy is a local-first CLI, MCP server and CI gate that:
 
-## Staging gateway preview
+1. **Audits** your real OpenAI-compatible agent traffic with no code changes,
+   naming prefix-cache breaks, repeated tool output, unused tool definitions
+   and serialized steps.
+2. **Verifies** a serving, model or agent change with paired baseline and
+   candidate runs under frozen task-quality, completion, identity and cost gates.
+3. **Returns one defensible verdict**: `verified`, `regression`,
+   `inconclusive` or `invalid`, with SHA-256 digests of every frozen input and
+   an HTML report that leads with the verdict.
 
-Run a tool-calling agent against two local serving configurations through a Rust ingress. The tester guide includes a credential-free fixture, measured Q8 and Q4 results, a replica-routing comparison, and canary rollback instructions. [Staging pilot guide](docs/staging-pilot.md)
+## 60-second audit of your own agent
 
-## What a faster workflow can mean
-
-| Frozen experiment | Workflow latency | Verdict and deciding evidence |
-| --- | --- | --- |
-| Proof 3 · BF16 to online FP8, 16 concurrent agents per variant | Mean fell 499 ms (27%) | **`verified`** · All 200 tasks succeeded in both arms and the latency gate passed on this workload. |
-| Proof 4 · Remove the search tool | Median fell by half | **`regression`** · All attempts completed, but success fell from 100/100 to 54/100, below the 80% floor. |
-| Proof 1 · Move dynamic metadata behind stable instructions | Mean fell 62.43 ms on 36 pairs where both arms succeeded | **`invalid`** · 37/40 baseline and 38/40 candidate tasks passed. The baseline lower bound was 79.61% against an 80% floor, and paired non-inferiority also failed. |
-| Proof 2 · BF16 to FP8 | Mean fell 391 ms on 179 successful pairs | **`invalid`** · One shared application failure left each arm at 179/180 completions. The frozen contract required 180/180. |
-
-In Proof 1, all 80 attempts completed with valid traces. On the 36 successful
-pairs, the candidate also gained 105 cached tokens and cut server time to first
-token by 9.08 ms. Retuning on those results would reuse a consumed held-out
-workload. A fresh claim needs fresh tasks.
-
-[Study 3 · Hosted vs self-hosted costs](https://runeconomy.com/study-3/) ·
-[Verified decision cards](https://runeconomy.com/scoreboard/) ·
-[Read Proof 1](https://runeconomy.com/proof/) ·
-[Read Proof 2](https://runeconomy.com/articles/proof-2-fp8-near-miss/) ·
-[Read Proofs 3 and 4 and the load studies](https://runeconomy.com/proofs/) ·
-[Inspect the Proof 1 aggregate evidence](https://github.com/ShreyanshMisra/runeconomy/blob/main/src/runeconomy/data/public-proof-rejection.json)
-
-## Try the workflow in five minutes
-
-With Python 3.11 or newer, start in an empty directory. The tutorial runs
-synthetic requests against a deterministic localhost server and needs no GPU
-or API key.
+Works in front of vLLM, SGLang, llama.cpp's `llama-server` or a hosted
+OpenAI-compatible API. Requires Python 3.11 or newer.
 
 ```bash
 python -m pip install runeconomy==0.4.0
-runeconomy tutorial init ./runeconomy-tutorial
-runeconomy tutorial serve
+runeconomy proxy --upstream "$OPENAI_BASE_URL" --audit
 ```
 
-Leave the server running. In a second terminal **in the same parent directory**,
-run the commands from the generated tutorial README:
+Point your agent's `OPENAI_BASE_URL` at the printed `http://127.0.0.1:...`
+address, run one workflow and press Ctrl-C. RunEconomy writes
+`session.audit.html` with observed token usage, estimated opportunities, the
+affected calls and the command that prepares a paired comparison. The capture
+stays on your machine and contains prompts and model output, so keep it private.
+
+### Compare two agent versions (directional)
 
 ```bash
-runeconomy import runeconomy-tutorial/evidence.json --output evidence.json
-runeconomy experiment init --from-evidence evidence.json --output experiment/
-runeconomy experiment validate experiment/
-runeconomy experiment run experiment/ --output results/
-runeconomy experiment report results/result.json --output report.html --open
+runeconomy quick-verify \
+  --baseline "python agent_v1.py" \
+  --candidate "python agent_v2.py" \
+  --dataset tasks.json \
+  --evaluator evaluator.json \
+  --output first-comparison
 ```
 
-The tutorial report opens with a `verified` verdict for the mock trials. To inspect the
-frozen GPU result from Proof 1, run `runeconomy demo --open`.
+Add `--allow-exec-evaluators` after reviewing a Python, command or pytest
+evaluator. Child processes receive an allowlisted environment, so name any
+credential they need in `RUNECONOMY_PASSTHROUGH_ENV` (for example
+`RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY`).
 
-## Run on your own deployment
+### No GPU or API key? Try it offline
 
-Start in a fresh private directory outside version control. Set
-`VLLM_BASE_URL` to your vLLM server root and, for authenticated deployments,
-keep the credential in `VLLM_API_KEY`. Save the read-only probe for validation:
+```bash
+runeconomy demo --open                 # a real frozen GPU report, rendered locally
+runeconomy tutorial init ./runeconomy-tutorial && runeconomy tutorial serve
+```
+
+The tutorial runs synthetic requests against a deterministic localhost server.
+Its generated README walks through `import`, `experiment init`, `validate`,
+`run` and `report`.
+
+### Let Claude Code or Codex drive it
+
+```bash
+claude mcp add runeconomy -- runeconomy mcp
+# or install the portable agent skill
+npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all
+```
+
+The MCP server stops for your approval, through a single-use token bound to the
+workspace digests, before any paid run.
+[Agents guide](https://runeconomy.com/agents/) · [MCP server](docs/mcp.md)
+
+## Proof on real GPUs
+
+Every number below comes from a frozen decision record with a SHA-256 digest.
+
+| Decision | What a request benchmark sees | Verdict | What the verdict supports |
+| --- | --- | --- | --- |
+| **Proof 3** · Qwen2.5-14B BF16 to online FP8, 16 concurrent agents, NVIDIA L40S | Mean workflow latency −27% (−499 ms), p95 2,254 → 1,625 ms | **`verified`** · 200/200 tasks passed in both arms, cost per 1,000 successes $0.065 → $0.048 (−26%) | The speedup, for this workload |
+| **Proof 4** · Remove the search tool, same model and server | Median latency halved, input tokens −56% | **`regression`** · Task success 100% → 54%, below the 80% floor | Blocking the change |
+| **Study 3** · Hosted DeepSeek to self-hosted Qwen on one Modal A10G | 1.75 s faster on shared successes | **`regression`** · 75/80 tasks passed, cost per 1,000 successes $0.748 against $0.251 | Keeping the hosted configuration |
+| **Study 2** · Move a request ID after a 1.8K-token system prompt (descriptive) | Server TTFT p50 935 → 96 ms | Cached tokens 1.3 → 1,741.6, cost per 1,000 successful requests $0.151 → $0.022 (−85%) | A layout change worth a preregistered test |
+
+[Scoreboard and digests](https://runeconomy.com/scoreboard/) ·
+[Proofs 3 and 4](https://runeconomy.com/proofs/) ·
+[Study 3](https://runeconomy.com/study-3/) ·
+[Open the reports](https://runeconomy.com/demo/)
+
+### We publish the runs RunEconomy refused
+
+A verifier that only reports wins is not checking anything. Two frozen runs
+measured faster and still returned **`invalid`**:
+
+- **Proof 1** · Move dynamic metadata behind stable instructions. Mean latency
+  fell 62.43 ms on 36 pairs where both arms succeeded, and the candidate
+  gained 105 cached tokens. But 37/40 baseline and 38/40 candidate tasks
+  passed, the baseline lower bound was 79.61% against an 80% floor, and paired
+  non-inferiority also failed. Retuning on those results would reuse a consumed
+  held-out workload, so a fresh claim needs fresh tasks.
+  [Read Proof 1](https://runeconomy.com/proof/) ·
+  [Aggregate evidence](src/runeconomy/data/public-proof-rejection.json)
+- **Proof 2** · BF16 to FP8. Mean latency fell 391 ms on 179 successful pairs,
+  but one shared application failure left each arm at 179/180 completions
+  against a frozen 180/180 contract.
+  [Read Proof 2](https://runeconomy.com/articles/proof-2-fp8-near-miss/)
+
+All published proofs use synthetic multi-step workloads on pinned models,
+GPUs and engine versions. They show what RunEconomy decides, not results for
+every model.
+
+## Run an experiment on your deployment
+
+Start in a fresh private directory outside version control. Save a read-only
+probe of the server first:
 
 ```bash
 runeconomy doctor --base-url "$VLLM_BASE_URL" --api-key-env VLLM_API_KEY --json > doctor.json
 ```
 
-**Choose what to compare.** For a serving or prompt-layout change you can test
-with captured requests, use static replay. For changes to tools, retries or
-multi-turn decisions, run both complete agents with `--mode agent-process`.
-The [quickstart](https://runeconomy.com/start/) shows that setup.
-
-The audit and quick-compare commands below ship on the main branch. Install that revision with `python -m pip install "runeconomy @ git+https://github.com/ShreyanshMisra/runeconomy.git@main"`.
-
-For a first finding on your own traffic, run `runeconomy proxy --upstream "$VLLM_BASE_URL" --audit`,
-point your agent at the printed URL, run a workflow, and press Ctrl-C. The terminal
-and `session.audit.html` show observed usage, estimated opportunities, affected
-calls, and a command to prepare a comparison. For an existing capture run
-`runeconomy audit session.jsonl`.
-
-For a directional comparison of two reviewed agent commands, supply exploratory
-tasks and the evaluator that scores a completed workflow:
-
-```bash
-runeconomy quick-verify --baseline "$BASELINE_COMMAND" --candidate "$CANDIDATE_COMMAND" \
-  --dataset tasks.json --evaluator evaluator.json --output first-comparison
-```
-
-The output directory contains a workspace and paired results. Executable
-evaluators require `--allow-exec-evaluators`. To promote a change to a CI
-gate, prepare a workspace with fresh held-out tasks, review the plan, and
-freeze before running it. Workspace agent runs require `--allow-exec-agents`. To pass application configuration or provider credentials to a reviewed child process, set `RUNECONOMY_PASSTHROUGH_ENV` to a comma-separated list of environment variable names.
-
-For static replay with an explicit design, start the proxy in your private directory:
+For a serving or prompt-layout change you can test with captured requests, use
+static replay. For changes to tools, retries or multi-turn decisions, run both
+complete agents with `--mode agent-process`.
 
 ```bash
 runeconomy proxy --upstream "$VLLM_BASE_URL" --record session.jsonl
-```
-
-Point your agent’s client base URL at the loopback URL printed by the proxy,
-run representative tasks, then stop the proxy with Ctrl-C. The capture can
-contain prompts and model output. Review its gap counters before import.
-Supply your serving identity, evaluator and replay design in
-`replay-context.json` as shown in the [capture guide](https://runeconomy.com/proxy/).
-
-```bash
 runeconomy import session.jsonl --type proxy --replay-context replay-context.json --output evidence.json
 runeconomy experiment init --from-evidence evidence.json --output experiment/
 runeconomy experiment validate experiment/ --doctor-report doctor.json
 runeconomy experiment plan experiment/
-```
-
-Already have OpenInference/OTLP, Phoenix, vLLM or Prefixwise evidence?
-Start with `runeconomy import SOURCE --output evidence.json`. An *unresolved
-workspace* means import succeeded but a required input, such as a pinned
-model revision or task evaluator, is missing. Supply the missing evidence
-and initialize a fresh workspace. Once validation passes and you have reviewed
-the plan, execute the comparison:
-
-```bash
 runeconomy experiment run experiment/ --output results/
 runeconomy experiment report results/result.json --output report.html --open
 ```
 
+`replay-context.json` supplies your serving identity, evaluator and replay
+design, as shown in the [capture guide](https://runeconomy.com/proxy/).
+Agent-process workspaces also need `--allow-exec-agents` on `experiment run`.
+To turn a reviewed design into a held-out CI gate, prepare fresh tasks, run
+`runeconomy experiment freeze experiment/`, then run with `--require-frozen`.
+Already have OpenInference/OTLP, Phoenix, vLLM or Prefixwise evidence? Start
+with `runeconomy import SOURCE --output evidence.json`. An *unresolved
+workspace* means import succeeded but a required input, such as a pinned model
+revision or task evaluator, is still missing.
+
+[Quickstart](https://runeconomy.com/start/) ·
 [Evidence formats](https://runeconomy.com/evidence/) ·
 [Experiment contract](https://runeconomy.com/experiments/) ·
-[Connector support](https://runeconomy.com/connectors/) ·
-[CLI reference](https://runeconomy.com/cli/)
-
-## Give your coding agent the same contract
-
-The canonical [RunEconomy agent skill](https://github.com/ShreyanshMisra/runeconomy/tree/main/skills/runeconomy) teaches an
-agent how to inspect compatibility, acquire evidence, prepare an experiment,
-preserve workflow state, interpret verdicts, protect private material, and stop
-before destructive or external operations.
-
-```bash
-npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all
-```
-
-[Install the skill for Codex, Claude Code, or adapt it for Cursor](https://runeconomy.com/agents/)
-
-Agents and CI can also drive the whole workflow without editing JSON:
-
-- `runeconomy mcp` serves typed MCP tools, and runs execute only after an
-  approved estimate ([MCP server](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/mcp.md)).
-- `experiment patch` and `experiment freeze` change and lock a workspace.
-- Each command that returns a result can emit `--json` output that follows a versioned contract
-  ([JSON contracts](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/json-contracts-patch-freeze.md)).
-- The GitHub Action posts a verdict table on pull requests
-  ([GitHub Action](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/github-action.md)).
+[CLI reference](https://runeconomy.com/cli/) ·
+[GitHub Action](docs/github-action.md) ·
+[JSON contracts](docs/json-contracts-patch-freeze.md)
 
 ## Troubleshooting and bug reports
 
@@ -174,18 +165,26 @@ Inspect the archive before sharing it. Keep raw captures and experiment
 artifacts private. [Troubleshooting](https://runeconomy.com/troubleshooting/) ·
 [Privacy and support bundles](https://runeconomy.com/privacy/)
 
-## Alpha boundaries
+## Preview: staging canary gateway
 
-RunEconomy is ready for narrow private testing, not unattended production use.
-It does not provide a hosted dashboard, a managed OTLP collector, or a
-framework-specific SDK. Raw prompts, traces, evaluator data, and experiment artifacts remain
-the operator's responsibility.
+Testing two live serving stacks with prefix-affinity routing and rollback on a
+`regression` verdict? The Rust staging ingress under [`gateway/`](gateway/) is
+a preview. The [staging pilot guide](docs/staging-pilot.md) includes a
+credential-free fixture, measured Q8 and Q4 results and rollback instructions.
 
-[Alpha and migration notes](https://runeconomy.com/alpha/) ·
-[Development and validation](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/development.md) ·
+## Current scope (0.4.0)
+
+A local-first CLI and MCP server for operator-reviewed experiments and CI
+gates. Prompts, traces and artifacts stay on your machine, RunEconomy sends no
+telemetry, and no hosted dashboard is required. There is no managed OTLP
+collector or framework-specific SDK yet, and raw prompts, traces, evaluator
+data and experiment artifacts remain the operator's responsibility.
+
+[Scope and migration notes](https://runeconomy.com/alpha/) ·
+[0.4.0 release notes](docs/release-notes-0.4.0.md) ·
+[Development and validation](docs/development.md) ·
 [Documentation](https://runeconomy.com/) ·
-[PyPI](https://pypi.org/project/runeconomy/) ·
-[GitHub](https://github.com/ShreyanshMisra/runeconomy)
+[PyPI](https://pypi.org/project/runeconomy/)
 
-The [documentation site](https://runeconomy.com/) is generated from these version-controlled
-sources under [`site/`](https://github.com/ShreyanshMisra/runeconomy/tree/main/site).
+The [documentation site](https://runeconomy.com/) is generated from the
+version-controlled sources under [`site/`](site/).

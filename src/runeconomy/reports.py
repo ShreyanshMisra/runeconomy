@@ -959,9 +959,16 @@ def _build_report_view_model(result: Mapping[str, Any]) -> ReportView:
 
 def _render_header(view: ReportView) -> str:
     badges = "".join(f"<li>{_escape(item)}</li>" for item in view.badges)
+    # The verdict leads the report so a reader never has to scroll past
+    # favorable measurements to learn whether they support a claim.
     return (
         '<header class="report-header">'
         "<h1>RunEconomy Experiment Report</h1>"
+        f'<p class="verdict-banner verdict-banner-{_escape(view.status)}">'
+        '<span class="verdict-banner-label">Verdict:</span> '
+        f'<strong>{_escape(view.status_label)}</strong> '
+        f'<span class="verdict-banner-message">{_escape(view.primary_message)}</span>'
+        ' <a href="#verdict-heading">Why</a></p>'
         f'<ul class="badges" aria-label="Experiment facts">{badges}</ul>'
         "</header>"
     )
@@ -1105,6 +1112,12 @@ h1 { margin: 0; font: 700 28px/1.2 Georgia, "Times New Roman", serif; }
 h2 { margin: 34px 0 12px; font: 700 21px/1.25 Georgia, "Times New Roman", serif; }
 h3 { margin: 0 0 8px; font-size: 15px; }
 p { max-width: 880px; margin: 8px 0; }
+.verdict-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; max-width: none; margin: 14px 0 0; padding: 12px 14px; border-left: 6px solid #57534e; background: #f5f5f4; color: #292524; }
+.verdict-banner strong { font: 700 22px/1.2 Georgia, "Times New Roman", serif; }
+.verdict-banner-label { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.verdict-banner a { margin-left: auto; color: inherit; font-size: 13px; }
+.verdict-banner-verified { border-color: #14532d; background: #ecf6ef; color: #14532d; }
+.verdict-banner-regression { border-color: #9a3412; background: #fbefe8; color: #9a3412; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
 .badges li { border: 1px solid #8b949e; padding: 3px 8px; font-size: 13px; }
 .comparison, .result-grid, .quality-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
@@ -1144,6 +1157,9 @@ summary:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
   .qualification, thead th, .attempt .stable { background: #25303a; }
   .attempt .metadata { background: #354351; }
   .canonical-status, .decision-path span, figcaption { color: #bdc9d3; }
+  .verdict-banner { background: #292524; color: #e7e5e4; border-color: #a8a29e; }
+  .verdict-banner-verified { background: #0f2a1a; color: #a7e3bb; border-color: #4ade80; }
+  .verdict-banner-regression { background: #2d160c; color: #fdba8c; border-color: #fb923c; }
   a { color: #94c8ff; }
 }
 @media (max-width: 700px) {

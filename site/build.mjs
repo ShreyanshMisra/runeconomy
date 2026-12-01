@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { marked } from "marked";
 
-import { articles } from "./articles.mjs";
+import { articles, featuredPages, homeRail } from "./articles.mjs";
 import { siteConfig } from "./config.mjs";
 import { fetchReleases, formatReleaseDate } from "./releases.mjs";
 
@@ -16,6 +16,8 @@ const skillDirectory = join(root, "skills", "runeconomy");
 const skillSource = await readFile(join(skillDirectory, "SKILL.md"), "utf8");
 const skillChecksum = createHash("sha256").update(skillSource).digest("hex");
 const skillInstallCommand = "npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all";
+const mcpInstallCommand = "claude mcp add runeconomy -- runeconomy mcp";
+const skillShortPrompt = "Use the RunEconomy skill, read-only first. Inspect my agent's entry point, check serving compatibility with runeconomy doctor, and propose the smallest paired experiment that tests latency and cost without hurting task success. Stop and show me the plan and cost before any paid or held-out run.";
 const skillBootstrapPrompt = `Install the official RunEconomy skill for this project by running:
 ${skillInstallCommand}
 
@@ -155,6 +157,15 @@ const homePage = {
   kind: "home",
 };
 
+const demoPage = {
+  route: "demo",
+  source: "site/content/demo.md",
+  title: "Real RunEconomy reports",
+  description: "Open a verified speedup and a blocked regression, each generated from a frozen GPU run.",
+  active: "",
+  kind: "guide",
+};
+
 const notFoundPage = {
   route: "404",
   outputFile: "404.html",
@@ -213,8 +224,21 @@ for (const [group, entries] of Object.entries(guideGroups)) {
 }
 const guidesPage = {route: "guides", source: "site/content/guides.md", title: "Guides",
                     description: "Search RunEconomy guides by topic.", active: "guides", kind: "guide"};
-const pages = [homePage, guidesPage, ...referencePages, ...scoreboardPages, ...articlePages];
-const routeBySource = new Map(pages.map((page) => [page.source.replace(/^docs\//, ""), `/${page.route}/`]));
+const releaseArticles = resolvedArticles
+  .filter((article) => article.releaseVersion)
+  .sort((a, b) => b.releaseVersion.localeCompare(a.releaseVersion, "en", { numeric: true }));
+const changelogPage = {
+  route: "changelog",
+  markdown: `# Changelog\n\nRelease notes for every RunEconomy version, newest first.\n\n${releaseArticles.map((article) => (
+    `- [RunEconomy ${article.releaseVersion}](/${article.route}/)${article.dateLabel ? ` · ${article.dateLabel}` : article.status ? ` · ${article.status}` : ""}. ${article.description}`
+  )).join("\n")}\n`,
+  title: "Changelog",
+  description: "Release notes for every RunEconomy version.",
+  active: "guides",
+  kind: "reference",
+};
+const pages = [homePage, guidesPage, demoPage, changelogPage, ...referencePages, ...scoreboardPages, ...articlePages];
+const routeBySource = new Map(pages.filter((page) => page.source).map((page) => [page.source.replace(/^docs\//, ""), `/${page.route}/`]));
 routeBySource.set("public-proof.md", "/proof/");
 routeBySource.set("doctor.md", "/doctor/");
 routeBySource.set("experiment-format.md", "/experiments/");
@@ -246,6 +270,7 @@ function rewriteLinks(markdown, source) {
     if (route) return `](${route}${anchor})`;
     const repositoryPath = posix.normalize(posix.join(sourceDirectory, target));
     if (repositoryPath.startsWith("..")) return match;
+    if (repositoryPath.startsWith("site/assets/")) return `](/${repositoryPath.slice("site/".length)}${anchor})`;
     return `](${siteConfig.repository}/blob/main/${repositoryPath}${anchor})`;
   });
 }
@@ -261,6 +286,36 @@ function icon(name) {
     arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   };
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[name]}</svg>`;
+}
+
+function slugify(text) {
+  return text.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-z#\d]+;/g, "")
+    .replace(/[^a-z\d\s-]/g, "").trim().replace(/\s+/g, "-").replace(/-+/g, "-");
+}
+
+// Give headings stable anchors. "Proof 3: verified" becomes #proof-3 and a
+// numbered step such as "2. Audit one agent run" becomes #audit-one-agent-run.
+function addHeadingIds(html) {
+  const used = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
+  return html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (match, level, inner) => {
+    const text = inner.replace(/<[^>]+>/g, "").replace(/^\d+\.\s+/, "");
+    const base = slugify(text.split(/:|·/)[0]) || "section";
+    let id = base;
+    for (let index = 2; used.has(id); index += 1) id = `${base}-${index}`;
+    used.add(id);
+    return `<h${level} id="${id}">${inner}</h${level}>`;
+  });
+}
+
+const verdicts = ["verified", "regression", "inconclusive", "invalid"];
+function decorateVerdicts(html) {
+  return html.replace(new RegExp(`<strong>(${verdicts.join("|")})</strong>`, "g"),
+    (_match, verdict) => `<strong class="verdict-text verdict-${verdict}">${verdict}</strong>`);
+}
+
+function addDigestCopyButtons(html) {
+  return html.replace(/<a href="([^"]+)"><code>([^<]+)<\/code><\/a> <code>(sha256:[0-9a-f]{64})<\/code>/g,
+    (match, href, path, digest) => `${match} <button type="button" class="copy-button copy-digest" data-copy data-copy-text="${escapeAttribute(`${href} ${digest}`)}" aria-label="Copy the link and SHA-256 digest of ${escapeAttribute(path)}">${icon("copy")}<span data-copy-label aria-live="polite">Copy link and digest</span></button>`);
 }
 
 function escapeAttribute(value) {
@@ -310,7 +365,10 @@ function enhanceCodeBlocks(html) {
 }
 
 function articleRail() {
-  const cards = resolvedArticles.filter((article) => article.rail).map((article) => {
+  const entries = new Map([...resolvedArticles, ...featuredPages].map((entry) => [entry.slug, entry]));
+  const cards = homeRail.map((slug) => {
+    const article = entries.get(slug);
+    if (!article) throw new Error(`home rail entry ${slug} is not an article or featured page`);
     const date = article.date ? `<time datetime="${article.date}">${article.dateLabel}</time>` : "";
     return `<article class="rail-card">
       <a href="/${article.route}/" aria-label="${article.title}">
@@ -333,20 +391,32 @@ function articleRail() {
       </div>
     </div>
     <div class="article-rail" id="article-rail" tabindex="0" aria-label="RunEconomy articles">${cards}</div>
+    <p class="rail-more"><a href="/changelog/">All release notes</a></p>
   </section>`;
 }
 
 function installStrip() {
-  return `<section class="install-section" aria-labelledby="install-heading">
+  const audit = 'runeconomy proxy --upstream "$OPENAI_BASE_URL" --audit';
+  return `<section class="install-section hero-install" aria-labelledby="install-heading">
+    <div class="hero-actions">
+      <a class="hero-cta" href="/start/#audit-one-agent-run">Audit an agent run in 60 seconds ${icon("arrow")}</a>
+      <a class="hero-secondary" href="/demo/">Inspect a real report</a>
+      <a class="hero-secondary" href="/agents/">Add to Claude Code or Codex</a>
+    </div>
     <div class="install-copy">
-      <p class="eyebrow" id="install-heading">Install</p>
-      <p>Install RunEconomy ${currentVersion}, then inspect the bundled report or start a controlled experiment.</p>
+      <p class="eyebrow" id="install-heading">Install and audit</p>
+      <p>Point your agent at the printed loopback URL, run one workflow and press Ctrl-C. The audit stays on your machine.</p>
     </div>
     <div class="install-options">
       <div class="install-command">
         <span class="command-label">Current release ${currentVersion}</span>
         <code>python -m pip install runeconomy==${currentVersion}</code>
         <button type="button" class="copy-button" data-copy data-copy-text="python -m pip install runeconomy==${currentVersion}" aria-label="Copy current release install command">${icon("copy")}<span data-copy-label aria-live="polite">Copy</span></button>
+      </div>
+      <div class="install-command">
+        <span class="command-label">Audit one workflow</span>
+        <code>${escapeAttribute(audit)}</code>
+        <button type="button" class="copy-button" data-copy data-copy-text="${escapeAttribute(audit)}" aria-label="Copy the audit command">${icon("copy")}<span data-copy-label aria-live="polite">Copy</span></button>
       </div>
     </div>
     <div class="install-links" aria-label="Package links">
@@ -371,7 +441,9 @@ function agentActions() {
   return `<section class="resource-actions" aria-label="Agent skill actions">
     <div><p class="eyebrow">Canonical source</p><p>The install, download and checksum are generated from the repository's complete <code>skills/runeconomy</code> directory.</p></div>
     <div class="action-row">
+      <button type="button" class="action-button" data-copy data-copy-text="${escapeAttribute(mcpInstallCommand)}">${icon("copy")}<span data-copy-label aria-live="polite">Copy MCP command</span></button>
       <button type="button" class="action-button" data-copy data-copy-text="${escapeAttribute(skillInstallCommand)}">${icon("copy")}<span data-copy-label aria-live="polite">Copy install command</span></button>
+      <button type="button" class="action-button" data-copy data-copy-text="${escapeAttribute(skillShortPrompt)}">${icon("copy")}<span data-copy-label aria-live="polite">Copy short prompt</span></button>
       <button type="button" class="action-button" data-copy data-copy-text="${escapeAttribute(skillBootstrapPrompt)}">${icon("copy")}<span data-copy-label aria-live="polite">Copy bootstrap prompt</span></button>
       <a class="action-button" href="/skills/latest/SKILL.md">${icon("arrow")}<span>View skill</span></a>
       <a class="action-button" href="/skills/latest/SKILL.md" download>${icon("download")}<span>Download skill</span></a>
@@ -390,7 +462,7 @@ function articleLead(page) {
 }
 
 function sourceLink(page) {
-  if (page.kind !== "article") return "";
+  if (page.kind !== "article" || !page.source) return "";
   return `<p class="view-source"><a href="${siteConfig.repository}/blob/main/${page.source}">View article source</a></p>`;
 }
 
@@ -480,13 +552,55 @@ const fullSkill = [skillSource, ...await Promise.all(skillReferences.map(async (
 await writeFile(join(output, "llms-full.txt"), fullSkill);
 await cp(join(siteDir, "assets", "thumbnails"), join(output, "assets", "thumbnails"), { recursive: true });
 await cp(join(siteDir, "assets", "cards"), join(output, "assets", "cards"), { recursive: true });
-await mkdir(join(output, "demo"), { recursive: true });
-await cp(join(siteDir, "static", "demo", "index.html"), join(output, "demo", "index.html"));
+// Generated reports are standalone documents. Each copy on the site gets a
+// slim bar back to RunEconomy and, for reports rendered before the verdict
+// banner existed, the same banner the current report template emits.
+const reportChrome = `<style>
+.report-back { display: flex; gap: 14px; padding: 8px 16px; border-bottom: 1px solid #d6d3d1; background: #f5f5f4; font: 13px/1.4 Arial, Helvetica, sans-serif; }
+.report-back a { color: #292524; }
+.verdict-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; max-width: none; margin: 14px 0 0; padding: 12px 14px; border-left: 6px solid #57534e; background: #f5f5f4; color: #292524; }
+.verdict-banner strong { font: 700 22px/1.2 Georgia, "Times New Roman", serif; }
+.verdict-banner-label { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.verdict-banner a { margin-left: auto; color: inherit; font-size: 13px; }
+.verdict-banner-verified { border-color: #14532d; background: #ecf6ef; color: #14532d; }
+.verdict-banner-regression { border-color: #9a3412; background: #fbefe8; color: #9a3412; }
+@media (prefers-color-scheme: dark) {
+  .report-back { background: #1c1917; border-color: #44403c; }
+  .report-back a { color: #e7e5e4; }
+  .verdict-banner { background: #292524; color: #e7e5e4; border-color: #a8a29e; }
+  .verdict-banner-verified { background: #0f2a1a; color: #a7e3bb; border-color: #4ade80; }
+  .verdict-banner-regression { background: #2d160c; color: #fdba8c; border-color: #fb923c; }
+}
+</style>`;
+
+function siteReport(html) {
+  let page = html.replace("</head>", `${reportChrome}</head>`)
+    .replace("<body>", '<body>\n<nav class="report-back" aria-label="RunEconomy"><a href="/demo/">All demo reports</a><a href="/">RunEconomy home</a></nav>');
+  if (!page.includes('class="verdict-banner')) {
+    const status = page.match(/<p class="canonical-status">Verdict: ([^<]+)<\/p>/)?.[1];
+    const message = page.match(/<p class="verdict-message">([^<]+)<\/p>/)?.[1];
+    if (!status || !message) throw new Error("report has no recorded verdict to show in its banner");
+    const banner = `<p class="verdict-banner verdict-banner-${status.toLowerCase()}"><span class="verdict-banner-label">Verdict:</span> <strong>${status}</strong> <span class="verdict-banner-message">${message}</span> <a href="#verdict-heading">Why</a></p>`;
+    page = page.replace("</h1>", `</h1>${banner}`);
+  }
+  return page;
+}
+
+const demoReports = [
+  ["proof-1", join(siteDir, "static", "demo", "index.html")],
+  ["proof-3", join(root, "docs", "proof-records", "proof-3-report.html")],
+  ["proof-4", join(root, "docs", "proof-records", "proof-4-report.html")],
+];
+for (const [name, source] of demoReports) {
+  await mkdir(join(output, "demo", name), { recursive: true });
+  await writeFile(join(output, "demo", name, "index.html"), siteReport(await readFile(source, "utf8")));
+}
 
 for (const page of pages) {
-  const markdown = await readFile(join(root, page.source), "utf8");
-  const rendered = await marked.parse(rewriteLinks(markdown, page.source), { gfm: true });
-  let content = enhanceCodeBlocks(rendered);
+  const markdown = page.markdown ?? await readFile(join(root, page.source), "utf8");
+  const rendered = await marked.parse(rewriteLinks(markdown, page.source ?? "site/content/generated.md"), { gfm: true });
+  let content = decorateVerdicts(addHeadingIds(enhanceCodeBlocks(rendered)));
+  if (page.route === "scoreboard") content = addDigestCopyButtons(content);
   if (page.route === "guides") {
     content += '<label for="guide-search">Search guides</label> <input type="search" id="guide-search">';
     const groups = [...Object.keys(guideGroups), "Getting started and reference"];

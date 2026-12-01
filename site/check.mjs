@@ -50,7 +50,8 @@ const requiredRoutes = [
   "/articles/0-2-1/", "/guides/", "/scoreboard/", "/backends/", "/evaluators/", "/mcp/",
   "/decision-artifacts/", "/detector-validation/", "/detectors/", "/github-action/", "/load-pairing-and-tail-gates/",
   "/articles/0-2-2/",
-  "/articles/proof-2-fp8-near-miss/", "/demo/",
+  "/articles/proof-2-fp8-near-miss/", "/demo/", "/demo/proof-1/", "/demo/proof-3/", "/demo/proof-4/",
+  "/changelog/", "/study-3/",
   "/articles/how-runeconomy-works/", "/getting-started/", "/skill/",
   "/how-it-works/", "/404.html",
 ];
@@ -92,7 +93,7 @@ for (const file of files) {
   }
   if (/@import\s+url|googletagmanager|analytics/i.test(html)) failures.push(`${route}: remote font or tracker`);
   const primary = html.match(/<nav class="primary-nav"[\s\S]*?<\/nav>/)?.[0];
-  if (route !== "/demo/" && !route.includes("getting-started") && !route.includes("skill/") && !route.includes("how-it-works")) {
+  if (!route.startsWith("/demo/proof-") && !route.includes("getting-started") && !route.includes("skill/") && !route.includes("how-it-works")) {
     const labels = [...(primary || "").matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map((match) => match[1]);
     if (labels.join("|") !== "Home|Start|Doctor|Agents|Proofs|Scoreboard|Guides") failures.push(`${route}: primary navigation differs`);
   }
@@ -127,7 +128,9 @@ for (const marker of ["data-menu-button", "data-copy", "article-rail", "Maintain
 }
 for (const marker of [
   "Verify that a serving change or model migration makes your agent cheaper or",
-  "Proof 1", "Proof 2 near-miss", "Open the real bundled report",
+  "Proof 1", "Proof 2 near-miss", "Open the real reports", "Proof 3", "Proof 4", "Study 3",
+  "Audit an agent run in 60 seconds", "runeconomy proxy --upstream", "--audit", "Current scope",
+  "verdict-verified", "verdict-regression", "verdict-invalid",
   "BF16", "FP8", "AWQ", "NVFP4", "hosted API", "self-hosted open weights",
   "vllm bench serve", "GuideLLM", "AIPerf", "Braintrust", "Promptfoo",
   "Inspect AI", "Langfuse", "Phoenix", "LangSmith", "Prefixwise",
@@ -138,6 +141,7 @@ for (const marker of [
 const start = await readFile(join(output, "start", "index.html"), "utf8");
 const startProse = visibleProse(start);
 if (!start.includes("127.0.0.1:8765")) failures.push("start: missing tutorial endpoint");
+if (!start.includes('id="audit-one-agent-run"')) failures.push("start: missing the audit section the home page links to");
 for (const marker of [
   "Ordinary OpenTelemetry or OpenInference evidence",
   "unresolved workspace",
@@ -154,9 +158,28 @@ const proof2 = await readFile(join(output, "articles", "proof-2-fp8-near-miss", 
 for (const marker of ["179 completed attempts out of 180", "-391.080 ms", "[-398.606, -383.554] ms", "invalid", "shared application failure", "zero failures"]) {
   if (!proof2.includes(marker)) failures.push(`proof 2: missing frozen marker ${marker}`);
 }
-const demo = await readFile(join(output, "demo", "index.html"), "utf8");
+const demo = await readFile(join(output, "demo", "proof-1", "index.html"), "utf8");
 for (const marker of ["RunEconomy Experiment Report", "Verdict: Invalid", "79.61%", "+105", "9 ms lower", "62 ms lower"]) {
   if (!demo.includes(marker)) failures.push(`demo: missing bundled report marker ${marker}`);
+}
+const demoLanding = await readFile(join(output, "demo", "index.html"), "utf8");
+for (const marker of ['href="/demo/proof-3/"', 'href="/demo/proof-4/"', 'href="/demo/proof-1/"', "verdict-verified", "verdict-regression"]) {
+  if (!demoLanding.includes(marker)) failures.push(`demo: landing page missing ${marker}`);
+}
+for (const [name, status] of [["proof-1", "invalid"], ["proof-3", "verified"], ["proof-4", "regression"]]) {
+  const report = await readFile(join(output, "demo", name, "index.html"), "utf8");
+  const banner = report.indexOf(`verdict-banner verdict-banner-${status}`);
+  if (banner < 0 || banner > report.indexOf('id="intervention-heading"')) failures.push(`demo/${name}: verdict banner must lead the report`);
+  if (!report.includes('href="/demo/"')) failures.push(`demo/${name}: missing link back to the site`);
+}
+const scoreboard = await readFile(join(output, "scoreboard", "index.html"), "utf8");
+for (const marker of ["/assets/cards/proof-3.png", "/assets/cards/proof-4.png", "/assets/cards/study-3.png", "Copy link and digest", "43.7% to 64.0%", "Study 3"]) {
+  if (!scoreboard.includes(marker)) failures.push(`scoreboard: missing ${marker}`);
+}
+if (/\d\.\d{6,}/.test(visibleProse(scoreboard))) failures.push("scoreboard: unrounded number in visible prose");
+const changelog = await readFile(join(output, "changelog", "index.html"), "utf8");
+for (const article of articles.filter((entry) => entry.releaseVersion)) {
+  if (!changelog.includes(`href="/${article.route}/"`)) failures.push(`changelog: missing ${article.releaseVersion}`);
 }
 
 const builtSkill = await readFile(join(output, "assets", "runeconomy-skill.md"));
@@ -176,6 +199,9 @@ for (const marker of [
   "npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all",
   "Copy install command",
   "Copy bootstrap prompt",
+  "Copy short prompt",
+  "Copy MCP command",
+  "claude mcp add runeconomy -- runeconomy mcp",
   "/skills/latest/SKILL.md",
   "Verify SHA-256",
   "from runeconomy.agent import Attempt",

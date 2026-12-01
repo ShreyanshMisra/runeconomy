@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import re
 import shutil
 import subprocess
 import textwrap
@@ -20,6 +21,8 @@ from typing import Any, Mapping
 CARD_SCHEMA_VERSION = "0.1"
 PROOF_RESULT_TYPES = frozenset({"runeconomy.phase7_proof_decision"})
 STUDY_RESULT_TYPES = frozenset({"runeconomy.phase7_study", "runeconomy.hosted_migration_study"})
+# Plain-language intervention labels for study rows, as described on each study page.
+STUDY_INTERVENTIONS = {"study-3": "Hosted DeepSeek to self-hosted Qwen on one Modal A10G (model and serving stack changed together)"}
 
 
 def _sha256(path: Path) -> str:
@@ -111,9 +114,17 @@ def study_card(record: Mapping[str, Any], record_path: str, record_sha256: str) 
         "record": {"path": record_path, "sha256": record_sha256},
     }
     if record.get("result_type") == "runeconomy.hosted_migration_study":
+        arms = record.get("arms") or {}
         return {**card, "preregistered": True, "verdict": record["decision"]["status"],
                 "decisive_gate": record["decision"]["decisive_gate"], "economics": record["economics"],
-                "pricing": record["pricing"], "provider_window_utc": record["provider_window_utc"]}
+                "pricing": record["pricing"], "provider_window_utc": record["provider_window_utc"],
+                "successful_workflows": {
+                    name: {"successes": arm.get("task_success_count"), "attempts": arm.get("attempt_count")}
+                    for name, arm in arms.items()
+                },
+                "mean_successful_latency_ms": {
+                    name: (arm.get("successful_latency_ms") or {}).get("mean") for name, arm in arms.items()
+                }}
     if "levels" in record:
         card["levels"] = [
             {
@@ -230,17 +241,44 @@ def write_result_card(path: Path, result: Mapping[str, Any]) -> None:
     path.write_bytes(data)
 
 
+def _percent(value: float) -> str:
+    """A rate in the 0..1 range, shown to one decimal unless it is whole."""
+
+    text = f"{value * 100:.1f}"
+    return (text[:-2] if text.endswith(".0") else text) + "%"
+
+
+def _cost_change(baseline: float, candidate: float) -> str:
+    change = (candidate - baseline) / baseline * 100
+    return f"${baseline:.3f} → ${candidate:.3f} ({'+' if change > 0 else '−'}{abs(change):.0f}%)"
+
+
+def _display_reason(card: Mapping[str, Any]) -> str:
+    """Round a recorded rate interval for display. The record keeps full precision."""
+
+    reason = _prose(card["reason"])
+    match = re.search(r"observed \[(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)\], threshold (\d+(?:\.\d+)?)", reason)
+    if match and "task_success" in str(card.get("decisive_gate")):
+        low, high, floor = (float(value) for value in match.groups())
+        reason = reason.replace(
+            match.group(0),
+            f"exact 95% interval {low * 100:.1f}% to {high * 100:.1f}%, below the {_percent(floor)} floor",
+        )
+    return reason
+
+
 def render_markdown(cards: list[Mapping[str, Any]], repository: str) -> str:
     lines = [
         "# Verified decision cards",
         "",
         "Each card restates one frozen RunEconomy decision record. Proof cards",
         "were preregistered and executed once. Each study identifies its design.",
-        "Every number links back to its record and digest.",
+        "Every number links back to its record and digest. Displayed values are",
+        "rounded. The linked JSON records keep full precision.",
         "Latency is measured on successful workflows only, so a regression card",
         "can show lower latency for the attempts that still succeeded.",
         "",
-        "| Card | Intervention | Verdict | Task success (base → cand.) | p95 successful-workflow latency (ms) | $ per 1k successful |",
+        "| Card | Intervention | Verdict | Task success (base → cand.) | Successful-workflow latency | $ per 1k successful workflows |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for card in cards:
@@ -249,12 +287,34 @@ def render_markdown(cards: list[Mapping[str, Any]], repository: str) -> str:
         success = card["task_success"]
         latency = card["successful_workflow_latency_ms"]
         cost = card.get("usd_per_1k_successful_workflows")
-        cost_text = "not gated" if cost is None else f"{_fmt(cost['baseline'], digits=4)} → {_fmt(cost['candidate'], digits=4)}"
+        cost_text = "not gated (blocked)" if cost is None else _cost_change(cost["baseline"], cost["candidate"])
         lines.append(
             f"| [{card['title']}]({repository}/blob/main/{card['record']['path']}) | {card['intervention']} | "
-            f"**{card['verdict']}** | {_fmt(success['baseline'] * 100, '%')} → {_fmt(success['candidate'] * 100, '%')} | "
-            f"{_fmt(latency['baseline']['p95'])} → {_fmt(latency['candidate']['p95'])} | {cost_text} |"
+            f"**{card['verdict']}** | {_percent(success['baseline'])} → {_percent(success['candidate'])} | "
+            f"p95 {_fmt(latency['baseline']['p95'])} → {_fmt(latency['candidate']['p95'])} ms | {cost_text} |"
         )
+    for card in cards:
+        if not card.get("economics") or not card.get("successful_workflows"):
+            continue
+        counts = card["successful_workflows"]
+        means = card["mean_successful_latency_ms"]
+        unit = {arm: card["economics"][arm]["usd_per_1k_successful_workflows"] for arm in ("baseline", "candidate")}
+        lines.append(
+            f"| [{card['title'].split(' · ')[0]}](https://runeconomy.com/{card['id']}/) | "
+            f"{STUDY_INTERVENTIONS.get(card['id'], card['title'].split(' · ')[-1])} | "
+            f"**{card['verdict']}** | "
+            f"{_percent(counts['baseline']['successes'] / counts['baseline']['attempts'])} → "
+            f"{_percent(counts['candidate']['successes'] / counts['candidate']['attempts'])} | "
+            f"mean {means['baseline'] / 1000:.2f} → {means['candidate'] / 1000:.2f} s | "
+            f"{_cost_change(unit['baseline'], unit['candidate'])} |"
+        )
+    shown = [card for card in cards if card["kind"] == "proof" or card.get("economics")]
+    lines += ["", '<div class="card-gallery">', ""]
+    lines += [
+        f"![{card['title'].split(' · ')[0]} decision card, verdict {card['verdict']}](../site/assets/cards/{card['id']}.png)"
+        for card in shown
+    ]
+    lines += ["", "</div>"]
     for card in cards:
         if card["kind"] != "proof":
             continue
@@ -266,7 +326,7 @@ def render_markdown(cards: list[Mapping[str, Any]], repository: str) -> str:
             f"- **Intervention:** {card['intervention']}",
             f"- **Environment:** {env['engine']} {env['engine_version']} on {env['gpu']}"
             f"\n- **Workload:** {_fmt(card['workload']['pairs'])} pairs, {card['workload']['arrival_pattern']} at concurrency {_fmt(card['workload']['concurrency'])}",
-            f"- **Decisive gate:** `{card['decisive_gate']}`. {_prose(card['reason'])}",
+            f"- **Decisive gate:** `{card['decisive_gate']}`. {_display_reason(card)}",
             f"- Share the card as [SVG](https://runeconomy.com/assets/cards/{card['id']}.svg) or [PNG](https://runeconomy.com/assets/cards/{card['id']}.png).",
             f"- **Record:** [`{card['record']['path']}`]({repository}/blob/main/{card['record']['path']}) `{card['record']['sha256']}`",
             "",

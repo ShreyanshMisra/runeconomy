@@ -96,6 +96,13 @@ class ReleaseHygieneTests(unittest.TestCase):
         for name in ("CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"):
             self.assertFalse((ROOT / name).exists(), name)
 
+    def test_mcp_registry_manifest_matches_the_package_version(self) -> None:
+        with (ROOT / "pyproject.toml").open("rb") as handle:
+            version = tomllib.load(handle)["project"]["version"]
+        server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+        self.assertEqual(server["version"], version)
+        self.assertEqual([package["version"] for package in server["packages"]], [version])
+
     def test_package_metadata_points_to_public_repository(self) -> None:
         with (ROOT / "pyproject.toml").open("rb") as handle:
             project = tomllib.load(handle)["project"]

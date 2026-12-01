@@ -94,6 +94,16 @@ workflow's own `github.api_url`. With `runeconomy-version` empty, the Action
 installs RunEconomy from its own source directory. See
 [GitHub Action](github-action.md).
 
+## Reports and scoreboard
+
+- HTML reports from `experiment report` and `runeconomy demo` now open with a
+  colored verdict banner above the measurements, linked to the gates that
+  decided it.
+- The scoreboard adds Study 3 to its summary table, rounds displayed intervals
+  and costs while the JSON records keep full precision, and shows each
+  decision card inline. Study 3 cards now carry success counts and mean
+  successful-workflow latency.
+
 ## Also in this release
 
 - A staging gateway preview. See [staging pilot](staging-pilot.md).
