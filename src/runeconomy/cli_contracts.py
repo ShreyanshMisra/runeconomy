@@ -63,6 +63,7 @@ COMMAND_CONTRACTS: dict[str, tuple[str, ...]] = {
     "analyze": ("analyze",),
     "audit": ("audit",),
     "quick-compare": ("quick-compare",),
+    "quick-verify": ("experiment-run",),
     "import": ("import",),
     "import-vllm-jsonl": ("convert",),
     "import-openinference": ("convert",),

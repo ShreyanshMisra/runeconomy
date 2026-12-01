@@ -120,7 +120,7 @@ class BackendCapabilityTests(unittest.TestCase):
         error = urllib.error.HTTPError(
             "https://private.example/openapi.json", 401, "unauthorized", {}, None
         )
-        with patch("urllib.request.urlopen", side_effect=error):
+        with patch("runeconomy.safe_http._transport", side_effect=error):
             with self.assertRaises(BackendProbeError) as caught:
                 discover_vllm_capabilities("https://private.example")
         self.assertEqual(caught.exception.category, "authentication")
@@ -137,7 +137,7 @@ class BackendCapabilityTests(unittest.TestCase):
         error = urllib.error.HTTPError(
             "https://private.example/openapi.json", 503, "unavailable", {}, None
         )
-        with patch("urllib.request.urlopen", side_effect=error):
+        with patch("runeconomy.safe_http._transport", side_effect=error):
             with self.assertRaises(BackendProbeError) as caught:
                 discover_vllm_capabilities("https://private.example")
         self.assertEqual(caught.exception.category, "server_error")
@@ -151,7 +151,7 @@ class BackendCapabilityTests(unittest.TestCase):
             {},
             io.BytesIO(b"busy"),
         )
-        with patch("urllib.request.urlopen", side_effect=error):
+        with patch("runeconomy.safe_http._transport", side_effect=error):
             with self.assertRaises(BackendProbeError) as caught:
                 discover_vllm_capabilities(
                     "https://private.example", startup_retry_seconds=30
@@ -182,7 +182,7 @@ class BackendCapabilityTests(unittest.TestCase):
             Response(b'{"data":[]}'),
         ]
         with (
-            patch("urllib.request.urlopen", side_effect=responses),
+            patch("runeconomy.safe_http._transport", side_effect=responses),
             patch("runeconomy.startup.StartupRetry.wait", autospec=True),
         ):
             result = discover_vllm_capabilities(
@@ -197,7 +197,7 @@ class BackendCapabilityTests(unittest.TestCase):
         )
         for error, category in cases:
             with self.subTest(category=category):
-                with patch("urllib.request.urlopen", side_effect=error):
+                with patch("runeconomy.safe_http._transport", side_effect=error):
                     with self.assertRaises(BackendProbeError) as caught:
                         discover_vllm_capabilities("https://private.example")
                 self.assertEqual(caught.exception.category, category)
@@ -213,7 +213,7 @@ class BackendCapabilityTests(unittest.TestCase):
             def __exit__(self, *args: object) -> None:
                 self.close()
 
-        with patch("urllib.request.urlopen", return_value=Response(b"not-json")):
+        with patch("runeconomy.safe_http._transport", return_value=Response(b"not-json")):
             with self.assertRaises(BackendProbeError) as caught:
                 discover_vllm_capabilities("https://private.example")
         self.assertEqual(caught.exception.category, "malformed_response")
@@ -314,7 +314,7 @@ class BackendCapabilityTests(unittest.TestCase):
 
     def test_render_probe_timeout_is_not_mislabeled_as_connection(self) -> None:
         with patch(
-            "urllib.request.urlopen",
+            "runeconomy.safe_http._transport",
             side_effect=urllib.error.URLError(TimeoutError("slow")),
         ):
             with self.assertRaises(BackendProbeError) as caught:

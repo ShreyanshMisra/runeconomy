@@ -13,7 +13,9 @@ is labelled as not frozen.
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import os
 import urllib.error
 import urllib.request
@@ -21,6 +23,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .experiments import ExperimentValidationError
+from .safe_http import SafeHTTPError, safe_urlopen
 
 
 COMMENT_MARKER = "<!-- runeconomy-verdict -->"
@@ -50,7 +53,9 @@ def _format(value: Any) -> str:
             if key in value and not isinstance(value[key], (Mapping, list)):
                 parts.append(f"{key.replace('_', ' ')} {_format(value[key])}")
         return "; ".join(parts[:3]) or "recorded"
-    return str(value).replace("|", "\\|").replace("\n", " ")
+    plain = html.escape(" ".join(str(value).splitlines()), quote=False)
+    return re.sub(r"([\\`|*{}\[\]()#!~])", r"\\\1", plain)
+
 
 
 def render_summary(result: Mapping[str, Any], *, mode: str = "frozen", title: str | None = None) -> dict[str, Any]:
@@ -65,17 +70,18 @@ def render_summary(result: Mapping[str, Any], *, mode: str = "frozen", title: st
     failed = [str(check.get("name")) for check in required if check.get("passed") is False]
     preregistration = result.get("preregistration")
     frozen = isinstance(preregistration, Mapping) and preregistration.get("status") == "intact"
-    heading = title or "RunEconomy verdict"
+    heading = _format(title) if title else "RunEconomy verdict"
+    display_verdict = verdict if verdict in _ICON else "unknown"
     lines = [COMMENT_MARKER, f"### {heading}", ""]
     if mode == "compatibility":
         lines += [
             "**Compatibility trial.** This checks that the agent satisfies the process, status, trace and evaluator "
             "contract. It is not a benchmark and makes no verdict claim.",
             "",
-            f"Recorded status: `{verdict}`",
+            f"Recorded status: `{display_verdict}`",
         ]
     else:
-        lines.append(f"**{_ICON.get(verdict, '❔')} `{verdict}`**: {_format(decision.get('reason'))}")
+        lines.append(f"**{_ICON.get(verdict, '❔')} `{display_verdict}`**: {_format(decision.get('reason'))}")
         if not frozen:
             lines += ["", "> Not run under an intact preregistration record. Treat this as an exploratory result."]
     lines += [
@@ -95,7 +101,7 @@ def render_summary(result: Mapping[str, Any], *, mode: str = "frozen", title: st
         )
     lines.append("")
     if frozen:
-        lines.append(f"Preregistration record `{preregistration.get('record_sha256')}` (locks intact at run start).")
+        lines.append(f"Preregistration record {_format(preregistration.get('record_sha256'))} (locks intact at run start).")
     lines.append(
         "Only `verified` supports an improvement claim, and only for the recorded workload, backend, hardware and gates."
     )
@@ -141,10 +147,12 @@ def _request(method: str, url: str, token: str, body: Mapping[str, Any] | None =
     )
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        with safe_urlopen(request, timeout=30) as response:
             payload = response.read()
     except urllib.error.HTTPError as exc:
         raise CIError(f"GitHub API {method} failed with HTTP {exc.code}") from exc
+    except SafeHTTPError as exc:
+        raise CIError(f"GitHub API {method} was refused: {exc}") from exc
     except urllib.error.URLError as exc:
         raise CIError("GitHub API is unreachable") from exc
     return json.loads(payload) if payload else None
@@ -159,6 +167,9 @@ def post_pull_request_comment(markdown: str, environment: Mapping[str, str] | No
     if not token or not repository:
         raise CIError("GITHUB_TOKEN and GITHUB_REPOSITORY are required to comment")
     api = environment.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    trusted_api = environment.get("RUNECONOMY_TRUSTED_GITHUB_API", "https://api.github.com").rstrip("/")
+    if api != trusted_api:
+        raise CIError("GitHub API destination does not match the configured trusted API")
     number = _pull_request_number(environment)
     base = f"{api}/repos/{repository}/issues"
     existing = None

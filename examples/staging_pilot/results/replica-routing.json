@@ -1,0 +1,18 @@
+{
+  "workload": "Two repeating synthetic prefixes, two single-slot replicas, sequential traffic",
+  "weights_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "engine_sha256": "efc5ce8b125ba4aecb4e18381a916fd4ccbac944ec45319403a0c5f7d77605e2",
+  "gateway_sha256": "30aa4e6cbfa1be16d7ad09dcc127094644fd973decfb2f482037f869bebd04e4",
+  "round_robin": {
+    "requests": 16,
+    "median_request_ms": 24.043,
+    "cached_tokens": 6398,
+    "evaluated_prompt_tokens": 2184
+  },
+  "affinity": {
+    "requests": 16,
+    "median_request_ms": 19.869,
+    "cached_tokens": 7410,
+    "evaluated_prompt_tokens": 1172
+  }
+}

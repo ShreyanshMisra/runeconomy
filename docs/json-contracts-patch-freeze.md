@@ -87,13 +87,23 @@ Inputs that affect the run but cannot be digest-locked are listed under
 not name with `--lock`, Python or command evaluators resolved at run time, and
 the serving stack behind a static `backend.base_url`.
 
+Freeze refuses a dataset, evaluator or workspace file reference that
+resolves outside the workspace and its project root. The project root is the
+nearest directory with `.git`, or the current directory if it contains the
+workspace. Naming such a file with `--lock` freezes it anyway. The record
+lists it under `external_paths` (`path` and `fields`), and the result carries
+`security_warnings` entries with code `runeconomy.freeze.external_path`. In
+text mode each prints as `SECURITY WARNING:` on stderr. `preregistration.json`
+is written atomically with mode `0600`.
+
 After freezing:
 
 - `experiment patch` refuses the workspace. A changed design needs a new
   workspace and a new freeze.
 - `experiment validate` reports any digest drift as `invalid` with
   `runeconomy.freeze.drift`. Its JSON `freeze.status` is `not_frozen`,
-  `intact` or `drifted`.
+  `intact`, `drifted` or `invalid`. `invalid` means the preregistration record
+  is corrupt or unsupported, and an `error_code` key accompanies it.
 - `experiment run` refuses a drifted workspace before executing anything.
   `--require-frozen` also refuses a workspace that has never been frozen
   (`runeconomy.freeze.required`). The run's JSON, `result.json`

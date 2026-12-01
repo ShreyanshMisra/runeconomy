@@ -186,13 +186,15 @@ def _argv_validate(args: Mapping[str, Any]) -> list[str]:
 def _argv_run(args: Mapping[str, Any]) -> list[str]:
     argv = ["experiment", "run", args["manifest"], "--output", args["output"]]
     for key, flag in (
-        ("require_frozen", "--require-frozen"),
+        ("allow_exec_agents", "--allow-exec-agents"),
         ("require_verified", "--require-verified"),
         ("allow_exec_evaluators", "--allow-exec-evaluators"),
         ("server_metrics", "--server-metrics"),
     ):
         if args.get(key):
             argv.append(flag)
+    if args.get("require_frozen", True):
+        argv.append("--require-frozen")
     for item in args.get("server_metrics_url") or []:
         argv += ["--server-metrics-url", item]
     return argv
@@ -333,6 +335,7 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
             {
                 "manifest": _string("Workspace directory or manifest JSON."),
                 "output": _string("Result directory or .json path."),
+                "allow_exec_agents": _bool("Allow trusted workspace agent commands."),
                 "require_frozen": _bool("Refuse unless the workspace has an intact preregistration record."),
                 "require_verified": _bool("Exit 3 unless the verdict is verified."),
                 "allow_exec_evaluators": _bool("Allow trusted python and command evaluators."),
@@ -374,6 +377,22 @@ def _digest_file(path: Path) -> str | None:
         return None
 
 
+def _calibration_state(spec: Any) -> dict[str, str | None]:
+    if not isinstance(spec, Mapping):
+        return {}
+    if spec.get("kind") == "all":
+        state = {}
+        for child in spec.get("evaluators", []):
+            state.update(_calibration_state(child))
+        return state
+    calibration = spec.get("calibration")
+    if spec.get("kind") == "llm_judge" and isinstance(calibration, Mapping):
+        reference = calibration.get("path")
+        if isinstance(reference, str):
+            return {reference: _digest_file(Path(reference))}
+    return {}
+
+
 def _manifest_state(manifest: Path) -> dict[str, Any]:
     """Digests that bind an approval to the exact files that will run."""
 
@@ -385,11 +404,25 @@ def _manifest_state(manifest: Path) -> dict[str, Any]:
             payload = json.loads((manifest / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             payload = {}
+        from .comparison import _command, _command_identity
+        from .workspace_lifecycle import lock_status
+
+        state["freeze"] = lock_status(manifest).as_dict()
+        for arm in ("baseline", "candidate"):
+            command = (payload.get(arm) or {}).get("command") if isinstance(payload.get(arm), Mapping) else None
+            if isinstance(command, str):
+                state[arm] = _command_identity(_command(command, arm), Path.cwd())
         for label in ("dataset", "evaluator"):
             reference = payload.get(label) if isinstance(payload, Mapping) else None
             if isinstance(reference, Mapping) and isinstance(reference.get("path"), str):
                 path = Path(reference["path"])
-                state[label] = _digest_file(path if path.is_absolute() else manifest / path)
+                path = manifest / path
+                state[label] = _digest_file(path)
+                if label == "evaluator" and path.suffix == ".json":
+                    try:
+                        state["calibrations"] = _calibration_state(json.loads(path.read_text(encoding="utf-8")))
+                    except (OSError, ValueError):
+                        state["calibrations"] = None
     else:
         state["manifest"] = _digest_file(manifest)
     return state
@@ -399,17 +432,21 @@ class RunEconomyMCPServer:
     def __init__(
         self,
         *,
+        root: Path | None = None,
+        doctor_endpoints: Mapping[str, str] | None = None,
         command: list[str] | None = None,
         clock: Callable[[], float] = time.monotonic,
         environment: Mapping[str, str] | None = None,
     ) -> None:
+        self.root = (root or Path.cwd()).resolve()
+        self.doctor_endpoints = dict(doctor_endpoints or {})
         self.use_internal_reads = command is None
         self.resources: dict[str, Any] = {}
         self.command = command or [sys.executable, "-m", "runeconomy"]
         self.clock = clock
         self.environment = dict(os.environ if environment is None else environment)
         self._approvals: dict[str, tuple[float, bytes, int | None]] = {}
-        self.initialized = False
+        self.session_state = "new"
         self.notify_progress = None
 
     # -- tool execution -------------------------------------------------
@@ -448,6 +485,7 @@ class RunEconomyMCPServer:
         from .backends import BackendProbeError
         from .cli import _cli_error_payload, _doctor_error_payload
         from .experiments import ExperimentValidationError
+        from .workspace_lifecycle import plan_exit_code, validation_exit_code
         from argparse import Namespace
 
         try:
@@ -463,14 +501,14 @@ class RunEconomyMCPServer:
             elif name == "validate_experiment":
                 data = sdk.validate_path(Path(args["manifest"]), doctor_report=Path(args["doctor_report"]) if args.get("doctor_report") else None,
                                          allow_exec_evaluators=args.get("allow_exec_evaluators", False))
-                contract, code = "experiment-validate", {"runnable": 0, "invalid": 2}.get(data["status"], 1)
+                contract, code = "experiment-validate", validation_exit_code(data["status"])
             elif args.get("examples"):
                 contract, code, data = "experiment-plan-examples", 0, sdk.worked_examples()
             else:
                 if not args.get("manifest"):
                     raise ToolError("plan requires manifest unless examples is true")
                 data = sdk.plan_experiment(Path(args["manifest"]))
-                contract, code = "experiment-plan", {"blocked": 2, "needs_design_input": 1}.get(data["state"], 0)
+                contract, code = "experiment-plan", plan_exit_code(data["state"])
         except (ValueError, BackendProbeError) as exc:
             stage = {"plan_experiment": "plan", "validate_experiment": "validate"}.get(name)
             error = _doctor_error_payload(exc) if name == "doctor" else _cli_error_payload(
@@ -488,6 +526,7 @@ class RunEconomyMCPServer:
 
     def _estimate(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         manifest = Path(arguments["manifest"])
+        digest = self._approval_digest(arguments)
         code, plan, error = self._read("plan_experiment", {"manifest": str(manifest)})
         if plan is None:
             raise ToolError("the experiment could not be planned; validate it first")
@@ -497,6 +536,8 @@ class RunEconomyMCPServer:
         cost_model = None
         freeze = {"status": "not_frozen"}
         if manifest.is_dir():
+            from .workspace_lifecycle import lock_status
+
             try:
                 payload = json.loads((manifest / "manifest.json").read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -506,15 +547,15 @@ class RunEconomyMCPServer:
                 if isinstance(item, Mapping) and isinstance(item.get("command"), str):
                     commands[variant] = item["command"]
             cost_model = payload.get("cost_model")
-            if (manifest / "preregistration.json").exists():
-                from .freeze import verify_freeze
-
-                state = verify_freeze(manifest)
-                freeze = {"status": state["status"], "record_sha256": state["record_sha256"]}
+            locks = lock_status(manifest)
+            if locks.frozen:
+                freeze = locks.summary()
+        if self._approval_digest(arguments) != digest:
+            raise ToolError("workspace changed during planning; request a new estimate")
         now = self.clock()
         self._approvals = {key: entry for key, entry in self._approvals.items() if entry[0] > now}
         token = "approve-" + secrets.token_urlsafe(32)
-        self._approvals[token] = (now + APPROVAL_TTL_SECONDS, self._approval_digest(arguments), (sample.get("total_attempts") or 0) // 2 or None)
+        self._approvals[token] = (now + APPROVAL_TTL_SECONDS, digest, (sample.get("total_attempts") or 0) // 2 or None)
         return {
             "status": "approval_required",
             "executed": False,
@@ -598,6 +639,28 @@ class RunEconomyMCPServer:
                     if part
                 )
             )
+        arguments = dict(arguments)
+
+        def confined(value: Any) -> str:
+            if not isinstance(value, str) or not value or "\x00" in value:
+                raise ToolError("tool path arguments must be non-empty strings")
+            resolved = (self.root / value).resolve()
+            if not resolved.is_relative_to(self.root):
+                raise ToolError("tool path is outside the configured MCP root")
+            return str(resolved)
+
+        for key in ("source", "output", "replay_context", "proxy_identity", "trace", "planning", "from_evidence",
+                    "dataset", "evaluator", "manifest", "doctor_report", "workspace", "result"):
+            if key in arguments:
+                arguments[key] = confined(arguments[key])
+        if "lock" in arguments:
+            if not isinstance(arguments["lock"], list) or not all(isinstance(item, str) for item in arguments["lock"]):
+                raise ToolError("lock must list paths")
+            arguments["lock"] = [confined(item) for item in arguments["lock"]]
+        if name == "doctor":
+            url = arguments.get("base_url")
+            if not isinstance(url, str) or not url.startswith(("http://", "https://")) or self.doctor_endpoints.get(url) != arguments.get("api_key_env", "-"):
+                raise ToolError("doctor endpoint and credential must match an operator-configured --doctor-endpoint")
         if name == "inspect_result":
             data = self._inspect(arguments)
             self.resources["runeconomy://result/decision"] = data
@@ -647,11 +710,16 @@ class RunEconomyMCPServer:
         identifier = message.get("id")
         params = message.get("params") or {}
         if identifier is None:  # notification
-            if method == "notifications/initialized":
-                self.initialized = True
+            if method == "notifications/initialized" and self.session_state == "negotiated":
+                self.session_state = "ready"
             return None
         try:
+            if method in {"tools/call", "resources/read"} and self.session_state != "ready":
+                return _error(identifier, -32002, "Initialize the session first.")
             if method == "initialize":
+                if self.session_state != "new":
+                    return _error(identifier, -32600, "Session already negotiated.")
+                self.session_state = "negotiated"
                 requested = params.get("protocolVersion")
                 version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
                 result: Any = {
@@ -743,6 +811,6 @@ def _error(identifier: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": identifier, "error": {"code": code, "message": message}}
 
 
-def serve_stdio() -> int:
-    RunEconomyMCPServer().serve(sys.stdin, sys.stdout)
+def serve_stdio(*, root: Path | None = None, doctor_endpoints: Mapping[str, str] | None = None) -> int:
+    RunEconomyMCPServer(root=root, doctor_endpoints=doctor_endpoints).serve(sys.stdin, sys.stdout)
     return 0

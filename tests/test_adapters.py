@@ -218,9 +218,9 @@ class _ServerCase(unittest.TestCase):
 
 class ProtocolTests(unittest.TestCase):
     def test_adapter_credentials_are_limited_to_the_original_request(self) -> None:
-        with patch("urllib.request.urlopen") as open_request:
+        with patch("runeconomy.safe_http._transport") as open_request:
             response = open_request.return_value.__enter__.return_value
-            response.read.return_value = b"{}"
+            response.read.side_effect = [b"{}", b"", b"{}", b""]  # one body per request, then EOF
             response.status = 200
             http.get("https://example.invalid", "/models", api_key="test", timeout_seconds=1, label="test")
             http.post("https://example.invalid", "/probe", {}, api_key="test", timeout_seconds=1)

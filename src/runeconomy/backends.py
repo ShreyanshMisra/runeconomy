@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
+from .safe_http import ResponseTooLargeError, SafeHTTPError, safe_urlopen
 from .startup import StartupRetry
 
 
@@ -27,6 +28,25 @@ class BackendProbeError(RuntimeError):
         super().__init__(message)
         self.category = category
         self.next_action = next_action
+
+
+def refused_probe(exc: SafeHTTPError, path: str) -> BackendProbeError:
+    """Map a safe-HTTP guard failure onto a probe error without the target."""
+
+    if isinstance(exc, ResponseTooLargeError):
+        return BackendProbeError(
+            f"the server response for {path} was too large: {exc}",
+            category="malformed_response",
+            next_action="Confirm the URL points to the inference server rather than a proxy or file listing.",
+        )
+    return BackendProbeError(
+        f"the request for {path} was refused: {exc}",
+        category="configuration",
+        next_action=(
+            "Point `--base-url` at the inference server; link-local and cloud-metadata "
+            "addresses, non-HTTP URLs and credentialed cross-origin redirects are refused."
+        ),
+    )
 
 
 DEFAULT_BENCHMARK_FLAGS = (
@@ -281,8 +301,10 @@ def _json_get(
     retry = startup or StartupRetry(0)
     while True:
         try:
-            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            with safe_urlopen(request, timeout=timeout_seconds) as response:
                 return response.status, json.load(response)
+        except SafeHTTPError as exc:
+            raise refused_probe(exc, path) from exc
         except urllib.error.HTTPError as exc:
             exc.read(2048)
             if exc.code in {502, 503} and retry.available():
@@ -348,7 +370,7 @@ def _post_probe(
     if api_key:
         request.add_unredirected_header("Authorization", f"Bearer {api_key}")
     try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+        with safe_urlopen(request, timeout=timeout_seconds) as response:
             try:
                 payload = json.load(response)
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -368,6 +390,8 @@ def _post_probe(
             return response.status, payload
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(2048).decode("utf-8", errors="replace")
+    except SafeHTTPError as exc:
+        raise refused_probe(exc, path) from exc
     except (
         urllib.error.URLError,
         TimeoutError,

@@ -32,3 +32,6 @@ docs/internal/
 /human.md
 /plan.md
 docs/drafts/
+
+# Rust gateway build output
+gateway/target/

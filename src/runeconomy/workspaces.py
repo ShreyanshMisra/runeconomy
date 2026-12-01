@@ -10,6 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
 
+from .private_files import atomic_write
 from .completion_policy import CompletionPolicy, CompletionPolicyError
 from .cost_model import CostModelError, parse_cost_model
 from .identity import IdentityPolicyError, parse_identity_policy
@@ -47,9 +48,8 @@ def _digest_path(path: Path) -> str:
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    content = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    atomic_write(path, content.encode("utf-8"))
 
 
 def _write_workspace_files(
@@ -63,7 +63,7 @@ def _write_workspace_files(
         raise ExperimentValidationError(
             f"workspace output {output} already exists; choose a new directory"
         )
-    output.mkdir(parents=True)
+    output.mkdir(mode=0o700, parents=True)
     _write_json(output / "manifest.json", manifest)
     (output / "intervention.md").write_text(intervention.rstrip() + "\n", encoding="utf-8")
     readme = "\n".join(
@@ -632,11 +632,12 @@ def validate_experiment_artifact(
         descriptor: dict[str, Any] | None = None
         parsed: ExperimentManifest | None = None
         if path.is_dir():
-            from .freeze import require_intact_freeze
+            from .workspace_lifecycle import require_locks_intact
 
-            # A frozen workspace whose locked digests drifted is invalid even
-            # when the drifted manifest would otherwise parse.
-            require_intact_freeze(path)
+            # A frozen workspace whose locked digests drifted (or whose record
+            # cannot be verified) is invalid even when the manifest would
+            # otherwise parse.
+            require_locks_intact(path)
             descriptor, manifest = load_workspace(path)
             mode = str(descriptor.get("mode", "unknown"))
             unresolved = descriptor.get("unresolved_fields", [])

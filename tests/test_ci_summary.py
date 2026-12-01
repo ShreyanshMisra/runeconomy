@@ -106,6 +106,7 @@ class CommentTests(unittest.TestCase):
                 environment = {
                     "GITHUB_TOKEN": "test-token",
                     "GITHUB_REPOSITORY": "owner/repo",
+                    "RUNECONOMY_TRUSTED_GITHUB_API": f"http://127.0.0.1:{server.server_port}",
                     "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}",
                     "GITHUB_EVENT_PATH": str(event),
                 }
@@ -147,9 +148,9 @@ class ActionDefinitionTests(unittest.TestCase):
             (root / "results/result.json").write_text("{}", encoding="utf-8")
             output = root / "outputs"
             env = {**os.environ, "WORKSPACE": "experiment", "OUTPUT": "results", "MODE": "compatibility",
-                   "ALLOW_EXEC": "false", "GITHUB_OUTPUT": str(output)}
+                   "ALLOW_EXEC": "false", "ALLOW_AGENTS": "false", "GITHUB_OUTPUT": str(output)}
             for status in (1, 0):
-                command = f"runeconomy() {{ return {status}; }}\n" + script
+                command = f"runeconomy() {{ if [[ $* == *--help ]]; then echo --allow-exec-agents; return 0; fi; return {status}; }}\n" + script
                 run = subprocess.run(["bash", "-c", command], cwd=root, env=env, capture_output=True)
                 self.assertEqual(run.returncode, status, run.stderr)
                 self.assertEqual(output.exists(), status == 0)

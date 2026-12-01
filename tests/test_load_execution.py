@@ -577,10 +577,12 @@ class AgentLoadComparisonTests(unittest.TestCase):
             manifest, _ = resolve_agent_manifest(workspace)
             self.assertEqual(manifest["schema_version"], "0.4")
             arguments = agent_run_arguments(manifest, workspace)
-            with patch.dict("os.environ", {"LOAD_PROBE_DIR": str(probe)}), patch.object(
+            with patch.dict("os.environ", {"LOAD_PROBE_DIR": str(probe), "RUNECONOMY_PASSTHROUGH_ENV": "LOAD_PROBE_DIR"}), patch.object(
                 metric_gates, "BOOTSTRAP_REPLICATES", 300
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     **arguments,
                     output_path=root / "result.json",
                     artifacts_dir=root / "artifacts",
@@ -618,8 +620,10 @@ class AgentLoadComparisonTests(unittest.TestCase):
                 json.dumps([{"task_id": f"t{i}", "expected": "ok"} for i in range(3)]),
                 encoding="utf-8",
             )
-            with patch.dict("os.environ", {"LOAD_PROBE_DIR": str(probe)}):
+            with patch.dict("os.environ", {"LOAD_PROBE_DIR": str(probe), "RUNECONOMY_PASSTHROUGH_ENV": "LOAD_PROBE_DIR"}):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=f"{sys.executable} agent.py",
                     candidate_command=f"{sys.executable} agent.py",
                     dataset_path=dataset,

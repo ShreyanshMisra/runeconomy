@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..child_environment import child_environment
 from ..models import TraceValidationError
 from .contract import GROUPING_ATTEMPT_SCOPE
 from .recorder import SessionRecorder
@@ -95,6 +96,7 @@ class AttemptCapture:
         host: str = "127.0.0.1",
         recorder_options: Mapping[str, Any] | None = None,
         upstream_timeout: float | None = 600.0,
+        allow_all_routes: bool = False,
     ) -> None:
         self.target = upstream if isinstance(upstream, UpstreamTarget) else UpstreamTarget.parse(upstream)
         self.attempt_dir = attempt_dir
@@ -126,7 +128,7 @@ class AttemptCapture:
             **options,
         )
         self.proxy = CaptureProxy(
-            self.target, self.recorder, host=host, port=0, upstream_timeout=upstream_timeout
+            self.target, self.recorder, host=host, port=0, upstream_timeout=upstream_timeout, allow_all_routes=allow_all_routes
         )
         self.result: AttemptCaptureResult | None = None
 
@@ -169,11 +171,10 @@ class AttemptCapture:
     def child_environment(self, base: Mapping[str, str] | None = None) -> dict[str, str]:
         """Return the agent's environment, pointed at the capture proxy.
 
-        Only base-URL variables change. Credentials pass through untouched, and
-        the agent's own client sends its own Authorization header.
+        The operator chooses any credential variables via RUNECONOMY_PASSTHROUGH_ENV.
         """
 
-        environment = dict(os.environ if base is None else base)
+        environment = child_environment(base)
         for name in BASE_URL_VARIABLES:
             environment[name] = self.base_url
         return environment

@@ -19,6 +19,16 @@ Python evaluator resolved by import path, or the code an agent command
 launches when it is not named with ``--lock``) is listed under
 ``unlocked_inputs`` rather than silently treated as frozen.
 
+Implicit references (the workspace files and the manifest's dataset and
+evaluator paths) must resolve inside the workspace or its project root (see
+:func:`project_root`); a ``..`` or absolute path that leaves both is refused.
+A file outside both can still be locked when the operator names it
+explicitly with ``--lock``: the record lists it under ``external_paths`` and
+the freeze output carries a ``security_warnings`` entry for it.
+
+Which states may be frozen is decided by
+:mod:`runeconomy.workspace_lifecycle`.
+
 After freezing, ``experiment patch`` refuses the workspace, ``experiment
 validate`` reports drift as invalid, and ``experiment run`` refuses to start
 when any locked digest no longer matches.
@@ -49,7 +59,6 @@ from .workspaces import load_workspace
 RECORD_ARTIFACT_TYPE = "runeconomy.preregistration_record"
 RECORD_SCHEMA_VERSION = "0.1"
 READY_STATE = "ready_to_freeze"
-INCOMPLETE_STATES = frozenset({"needs_design_input", "ready_for_calibration"})
 LOCKED_WORKSPACE_FILES = (
     ("manifest", "manifest.json"),
     ("workspace_descriptor", "workspace.json"),
@@ -80,8 +89,96 @@ def _file_digest(path: Path) -> str | None:
 
 
 def _resolve(workspace: Path, reference: str) -> Path:
+    """Resolve a recorded reference for verification (no boundary check).
+
+    Freezing goes through :class:`_LockBoundary`, which refuses references
+    that leave the workspace and its project root unless the operator named
+    the file explicitly with ``--lock``.
+    """
+
     path = Path(reference)
     return path if path.is_absolute() else workspace / path
+
+
+EXTERNAL_PATH_WARNING = "runeconomy.freeze.external_path"
+
+
+def project_root(workspace: Path) -> Path:
+    """The directory implicit freeze references may reach with ``..``.
+
+    The nearest enclosing git repository; outside a repository, the current
+    directory when it strictly contains the workspace; otherwise the
+    directory that contains the workspace (the layout ``experiment init``
+    produces: inputs beside the workspace directory).
+    """
+
+    resolved = workspace.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    cwd = Path.cwd().resolve()
+    if resolved != cwd and resolved.is_relative_to(cwd):
+        return cwd
+    return resolved.parent
+
+
+class _LockBoundary:
+    """Decide whether a file may be digest-locked into a preregistration.
+
+    Implicit references (the workspace files, the manifest's dataset and
+    evaluator paths) must resolve, symlinks included, inside the workspace or
+    its project root. A file outside both is accepted only when the operator
+    named it explicitly with ``--lock``; it is then recorded under
+    ``external_paths`` and reported as a security warning.
+    """
+
+    def __init__(self, workspace: Path, explicit: list[Path]) -> None:
+        self.workspace = workspace
+        self.roots = (workspace.resolve(), project_root(workspace))
+        self.explicit = {path.resolve() for path in explicit}
+        self.external: dict[str, set[str]] = {}
+
+    def inside(self, path: Path) -> bool:
+        resolved = path.resolve()
+        return any(resolved.is_relative_to(root) for root in self.roots)
+
+    def admit(self, field: str, path: Path, reference: str) -> None:
+        if self.inside(path):
+            return
+        if path.resolve() not in self.explicit:
+            raise FreezeError(
+                f"{field} {reference!r} resolves outside the workspace and its project root "
+                f"({self.roots[1]}); move the file into the project, or name it explicitly with "
+                "--lock to freeze it as an acknowledged external input",
+                error_code="runeconomy.workspace.invalid",
+                details={"field": field, "reference": reference},
+            )
+        self.record(field, path)
+
+    def record(self, field: str, path: Path) -> None:
+        if not self.inside(path):
+            self.external.setdefault(_reference(path, self.workspace), set()).add(field)
+
+    def entries(self) -> list[dict[str, Any]]:
+        return [
+            {"path": path, "fields": sorted(fields)} for path, fields in sorted(self.external.items())
+        ]
+
+
+def _security_warnings(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "code": EXTERNAL_PATH_WARNING,
+            "path": entry["path"],
+            "fields": list(entry["fields"]),
+            "message": (
+                f"{entry['path']} is outside the workspace and its project root; it is locked only "
+                "because it was named explicitly with --lock. Review it before trusting this "
+                "preregistration: inputs outside the project are harder to audit and reproduce."
+            ),
+        }
+        for entry in record.get("external_paths") or []
+    ]
 
 
 def _reference(path: Path, workspace: Path) -> str:
@@ -164,7 +261,7 @@ def _unlocked_inputs(
     return unlocked
 
 
-def _read_record(workspace: Path) -> tuple[dict[str, Any], str] | None:
+def read_record(workspace: Path) -> tuple[dict[str, Any], str] | None:
     path = workspace / PREREGISTRATION_FILE
     if not path.exists():
         return None
@@ -189,14 +286,28 @@ def _read_record(workspace: Path) -> tuple[dict[str, Any], str] | None:
 
 
 def verify_freeze(workspace: Path) -> dict[str, Any]:
-    """Compare every locked digest with the workspace as it is now."""
+    """Compare every locked digest with the workspace as it is now.
+
+    Raises :class:`FreezeError` when a record exists but cannot be read; the
+    workspace lifecycle reports that case as ``frozen_invalid``.
+    """
 
     if not workspace.is_dir():
         return {"status": "not_frozen", "record_sha256": None, "mismatches": []}
-    loaded = _read_record(workspace)
+    loaded = read_record(workspace)
     if loaded is None:
         return {"status": "not_frozen", "record_sha256": None, "mismatches": []}
-    record, record_digest = loaded
+    return verify_record(workspace, *loaded)
+
+
+def verify_record(workspace: Path, record: Mapping[str, Any], record_digest: str) -> dict[str, Any]:
+    """Compare a loaded record's locked digests with the workspace.
+
+    Verification accepts any path a record names (``..`` and absolute paths
+    included) so that records written by earlier versions keep verifying; it
+    only digests and compares. The boundary is enforced when freezing.
+    """
+
     locks = record.get("locks", {})
     mismatches: list[dict[str, Any]] = []
 
@@ -235,23 +346,16 @@ def verify_freeze(workspace: Path) -> dict[str, Any]:
 
 
 def require_intact_freeze(workspace: Path, *, require_frozen: bool = False) -> dict[str, Any]:
-    """Raise if a frozen workspace drifted, or if freezing is required and absent."""
+    """Raise if a frozen workspace drifted, or if freezing is required and absent.
 
-    state = verify_freeze(workspace)
-    if state["status"] == "drifted":
-        names = ", ".join(item["lock"] for item in state["mismatches"])
-        raise FreezeError(
-            f"frozen workspace {workspace} drifted from its preregistration record ({names}); "
-            "restore the locked files or create and freeze a new workspace",
-            error_code="runeconomy.freeze.drift",
-            details={"mismatched_locks": [item["lock"] for item in state["mismatches"]]},
-        )
-    if require_frozen and state["status"] != "intact":
-        raise FreezeError(
-            f"{workspace} has no preregistration record; run `runeconomy experiment freeze {workspace}` first",
-            error_code="runeconomy.freeze.required",
-        )
-    return state
+    Kept for API compatibility; the decision is made by
+    :mod:`runeconomy.workspace_lifecycle`.
+    """
+
+    from .workspace_lifecycle import require_runnable
+
+    locks = require_runnable(workspace, require_frozen=require_frozen)
+    return locks.as_dict()
 
 
 def _summary(workspace: Path, record: Mapping[str, Any], record_digest: str, status: str) -> dict[str, Any]:
@@ -277,6 +381,7 @@ def _summary(workspace: Path, record: Mapping[str, Any], record_digest: str, sta
         "unknown_fields": list(record["preregistration"].get("unknown_fields", [])),
         "unlocked_inputs": deepcopy(record["unlocked_inputs"]),
         "next_command": f"runeconomy experiment run {workspace} --output results/ --require-frozen",
+        **({"security_warnings": _security_warnings(record)} if record.get("external_paths") else {}),
     }
 
 
@@ -289,59 +394,28 @@ def freeze_workspace(
 ) -> dict[str, Any]:
     """Validate, plan, lock, and write the preregistration record."""
 
-    from .planning import plan_experiment
-    from .workspaces import validate_experiment_artifact
+    from .workspace_lifecycle import WorkspaceState, require_freezable
 
     if not workspace.is_dir():
         raise FreezeError(
             f"{workspace} is not an experiment workspace directory",
             error_code="runeconomy.workspace.invalid",
         )
-    existing = _read_record(workspace)
-    if existing is not None:
-        state = require_intact_freeze(workspace)
-        record, record_digest = existing
+    status = require_freezable(workspace, allow_incomplete_design=allow_incomplete_design)
+    if status.state is WorkspaceState.FROZEN_INTACT:
+        record, record_digest = status.locks.record, status.locks.record_sha256
         return _summary(workspace, record, record_digest, "already_frozen") | {
-            "freeze_verification": state["status"]
+            "freeze_verification": status.locks.status
         }
-
-    validation = validate_experiment_artifact(workspace)
-    if not validation.get("runnable"):
-        codes = ", ".join(sorted({str(issue.get("code")) for issue in validation.get("issues", [])}))
-        raise FreezeError(
-            f"cannot freeze a workspace whose validation status is {validation.get('status')} ({codes}); "
-            f"run `runeconomy experiment validate {workspace}`",
-            error_code=(
-                "runeconomy.workspace.unresolved"
-                if validation.get("status") == "unresolved"
-                else "runeconomy.freeze.not_ready"
-            ),
-            details={"validation_status": validation.get("status"), "issue_codes": codes.split(", ") if codes else []},
-        )
-    plan = plan_experiment(workspace)
+    plan = status.plan
     planner_state = str(plan.get("state"))
-    if planner_state == "blocked" or (
-        planner_state != READY_STATE
-        and not (allow_incomplete_design and planner_state in INCOMPLETE_STATES)
-    ):
-        codes = sorted({str(issue.get("code")) for issue in plan.get("issues", [])})
-        raise FreezeError(
-            f"the planner state is {planner_state}, not {READY_STATE}"
-            + (f" (issues: {', '.join(codes)})" if codes else "")
-            + f"; review `runeconomy experiment plan {workspace}`, patch the design, "
-            + (
-                "and retry"
-                if planner_state == "blocked"
-                else "or pass --allow-incomplete-design to record an incomplete preregistration"
-            ),
-            error_code="runeconomy.freeze.not_ready",
-            details={"planner_state": planner_state, "issue_codes": codes},
-        )
 
     descriptor, manifest = load_workspace(workspace)
     mode = str(descriptor.get("mode"))
+    boundary = _LockBoundary(workspace, list(lock_files or []))
     locks: dict[str, Any] = {}
     for name, filename in LOCKED_WORKSPACE_FILES:
+        boundary.admit(filename, workspace / filename, filename)
         digest = _file_digest(workspace / filename)
         if digest is None:
             raise FreezeError(
@@ -352,6 +426,7 @@ def freeze_workspace(
     if mode == "agent_process":
         for label in ("dataset", "evaluator"):
             reference = manifest[label]
+            boundary.admit(f"{label}.path", _resolve(workspace, reference["path"]), reference["path"])
             observed = _file_digest(_resolve(workspace, reference["path"]))
             if observed != reference.get("sha256"):
                 raise FreezeError(
@@ -365,6 +440,7 @@ def freeze_workspace(
         digest = _file_digest(path)
         if digest is None or not path.is_file():
             raise FreezeError(f"--lock file does not exist: {path}", error_code="runeconomy.workspace.invalid")
+        boundary.record("--lock", path)
         additional.append({"path": _reference(path, workspace), "sha256": digest})
     locks["additional_files"] = sorted(additional, key=lambda item: item["path"])
     for name, field in (("gates", "acceptance"), ("execution", "execution")):
@@ -393,6 +469,9 @@ def freeze_workspace(
         "locks": locks,
         **({"cost_model": plan["cost_model"]} if "cost_model" in plan else {}),
         "unlocked_inputs": _unlocked_inputs(manifest, mode, {item["path"] for item in additional}),
+        # Present only when a file outside the workspace and its project root
+        # was locked because the operator named it with --lock.
+        **({"external_paths": boundary.entries()} if boundary.external else {}),
         "preregistration": preregistration,
         "plan": {
             "schema_version": plan.get("schema_version"),
@@ -415,7 +494,7 @@ def freeze_workspace(
     content = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8")
     path = workspace / PREREGISTRATION_FILE
     try:
-        descriptor_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        descriptor_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as exc:
         raise FreezeError(
             f"{PREREGISTRATION_FILE} appeared while freezing; inspect it before retrying",

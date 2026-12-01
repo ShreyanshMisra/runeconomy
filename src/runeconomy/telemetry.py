@@ -21,6 +21,7 @@ import urllib.request
 from typing import Any, Callable, Mapping
 
 from .adapters.prometheus import SGLANG_METRICS, VLLM_METRICS, select_metrics
+from .safe_http import safe_urlopen
 
 
 TELEMETRY_SCHEMA_VERSION = "0.1"
@@ -43,7 +44,7 @@ def prometheus_url_scraper(url: str, *, timeout_seconds: float = 2.0) -> Scrape:
 
     def scrape() -> Mapping[str, Any] | None:
         request = urllib.request.Request(url, headers={"Accept": "text/plain"})
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:  # noqa: S310
+        with safe_urlopen(request, timeout=timeout_seconds) as response:
             text = response.read().decode("utf-8", errors="replace")
         return select_metrics(text, mapping)
 

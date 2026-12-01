@@ -69,8 +69,13 @@ planner’s sample size, power and assumptions before freezing.
 ```bash
 runeconomy experiment plan experiment/ --json
 runeconomy experiment freeze experiment/ --lock agent.py --json
-runeconomy experiment run experiment/ --output results/ --require-frozen --json
+runeconomy experiment run experiment/ --output results/ --require-frozen --allow-exec-agents --json
 ```
+
+`--allow-exec-agents` (MCP `allow_exec_agents`, Action `allow-exec-agents`) is
+required for agent-process workspaces. Executable evaluators need
+`--allow-exec-evaluators`. Children get an allowlisted environment, so pass
+credentials by name with `RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY`.
 
 Repeat `--lock FILE` for additional agent or runner code. The freeze pins
 workspace files and the agent-process dataset and evaluator. A changed frozen

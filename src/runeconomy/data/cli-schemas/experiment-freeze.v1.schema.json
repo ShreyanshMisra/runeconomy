@@ -89,6 +89,30 @@
       "pattern": "^sha256:[0-9a-f]{64}$",
       "type": "string"
     },
+    "security_warnings": {
+      "description": "Present when an explicitly locked file resolves outside the workspace and its project root.",
+      "items": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "status": {
       "enum": [
         "frozen",

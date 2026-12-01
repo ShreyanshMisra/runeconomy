@@ -67,6 +67,27 @@ def _ready(workspace: Path) -> None:
     )
 
 
+class QuickVerifyTests(unittest.TestCase):
+    def test_agent_and_evaluator_permissions_are_independent(self) -> None:
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            workspace = _workspace(root, tasks=1)
+            for flag in ("--allow-exec-agents", "--allow-exec-evaluators"):
+                code, _, _ = _cli("experiment", "run", str(workspace), flag, "--output", str(root / "blocked"))
+                self.assertEqual(code, 2)
+                self.assertFalse((root / "blocked" / "result.json").exists())
+            agent = _manifest(workspace)["baseline"]["command"]
+            code, stdout, stderr = _cli(
+                "quick-verify", "--baseline", agent, "--candidate", agent,
+                "--dataset", str(root / "tasks.json"), "--evaluator", str(root / "evaluator.py"),
+                "--allow-exec-evaluators", "--output", str(root / "quick"),
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("Directional comparison", stdout)
+            self.assertTrue((root / "quick/results/result.json").is_file())
+            self.assertFalse((root / "quick/workspace/preregistration.json").exists())
+
+
 class PatchPathTests(unittest.TestCase):
     def test_dot_bracket_and_pointer_paths_parse_identically(self) -> None:
         expected = ("cases", 0, "request", "model")
@@ -306,7 +327,7 @@ class FreezeTests(unittest.TestCase):
             locks = {item["lock"] for item in verify_freeze(workspace)["mismatches"]}
             self.assertEqual(locks, {"manifest", "gates"})
             code, stdout, stderr = _cli(
-                "experiment", "run", str(workspace), "--output", str(root / "results"), "--json"
+                "experiment", "run", str(workspace), "--allow-exec-agents", "--allow-exec-evaluators", "--output", str(root / "results"), "--json"
             )
             self.assertEqual(code, 2)
             self.assertEqual(stdout, "")
@@ -320,7 +341,7 @@ class FreezeTests(unittest.TestCase):
             root = Path(raw)
             workspace = _workspace(root, tasks=1)
             code, _, stderr = _cli(
-                "experiment", "run", str(workspace), "--output", str(root / "results"),
+                "experiment", "run", str(workspace), "--allow-exec-agents", "--allow-exec-evaluators", "--output", str(root / "results"),
                 "--require-frozen", "--json",
             )
         self.assertEqual(code, 2)
@@ -359,7 +380,7 @@ class ZeroJsonEditGoldenPathTests(unittest.TestCase):
                 ("experiment", "freeze", str(workspace), "--lock", str(root / "agent.py")),
                 ("experiment", "plan", str(workspace)),
                 (
-                    "experiment", "run", str(workspace), "--output", str(root / "results"),
+                    "experiment", "run", str(workspace), "--allow-exec-agents", "--allow-exec-evaluators", "--output", str(root / "results"),
                     "--require-frozen",
                 ),
                 (

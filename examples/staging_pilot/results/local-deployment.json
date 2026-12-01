@@ -1,0 +1,9 @@
+{
+  "engine_sha256": "efc5ce8b125ba4aecb4e18381a916fd4ccbac944ec45319403a0c5f7d77605e2",
+  "gateway_sha256": "b27b5d456d35d3ab7ab10869bd8df7a29b5e56f5a4e50bec672a38faa2fc36c2",
+  "baseline_weights_sha256": "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e",
+  "candidate_weights_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "shared_host_seconds": 45.796033333987,
+  "assumed_host_usd_per_hour": null,
+  "estimated_combined_reservation_usd": null
+}

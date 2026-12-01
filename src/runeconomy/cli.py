@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .private_files import atomic_write
 from . import __version__
 from . import cli_contracts
 from .sdk import analyze_path, validate_path, inspect_backend, _load_json_object, _require_trusted_evaluators
@@ -28,7 +29,8 @@ from .evaluators import EvaluatorInfrastructureError
 from .paired_inference import NEW_MIN_COMPLETED_RATE, NEW_TASK_SUCCESS_METHOD, PAIRED_METHODS
 from .experiment_init import initialize_experiment, select_finding
 from .cost_model import parse_cost_model
-from .freeze import freeze_workspace, require_intact_freeze
+from .freeze import freeze_workspace
+from . import workspace_lifecycle
 from .manifest_patch import (
     PatchOperation,
     load_patch_file,
@@ -306,6 +308,7 @@ def _build_parser() -> argparse.ArgumentParser:
     proxy_mode.add_argument("--attempt", action="store_true", help="wrap an agent-process command after --")
     proxy.add_argument("--port", type=int, help="local listen port (default: 8767, use 0 for an available port)")
     proxy.add_argument("--token-resolution", choices=("background", "on_close", "off"), default="background")
+    proxy.add_argument("--allow-all-routes", action="store_true", help="allow arbitrary upstream routes on a trusted deployment")
     proxy.add_argument("--payload-capture", choices=("full", "digest_only"), default="full")
     proxy.add_argument("--redact", action="append", default=[], metavar="MODULE:FUNCTION", help="apply a trusted local body redaction hook")
     audit = subparsers.add_parser("audit", help="summarize inference waste in a local capture")
@@ -314,6 +317,13 @@ def _build_parser() -> argparse.ArgumentParser:
     for kind in ("input", "cached-input", "output"):
         audit.add_argument(f"--{kind}-usd-per-million", type=float)
 
+    verify = subparsers.add_parser("quick-verify", help="run a directional comparison of two trusted agent commands")
+    verify.add_argument("--baseline", required=True, help="trusted baseline agent command")
+    verify.add_argument("--candidate", required=True, help="trusted candidate agent command")
+    verify.add_argument("--dataset", type=Path, required=True, help="exploratory task dataset")
+    verify.add_argument("--evaluator", type=Path, required=True)
+    verify.add_argument("--output", type=Path, required=True, help="new private directory for workspace and results")
+    verify.add_argument("--allow-exec-evaluators", action="store_true")
     quick = subparsers.add_parser("quick-compare", help="prepare a paired experiment from a captured finding")
     quick.add_argument("session", type=Path)
     quick.add_argument("--finding-id")
@@ -478,6 +488,7 @@ def _build_parser() -> argparse.ArgumentParser:
     compare = subparsers.add_parser(
         "compare", help="execute and compare real baseline and candidate agents"
     )
+    compare.add_argument("--allow-exec-evaluators", action="store_true", help="allow a trusted executable evaluator")
     compare.add_argument("--baseline", required=True, help="baseline agent command")
     compare.add_argument("--candidate", required=True, help="candidate agent command")
     compare.add_argument("--dataset", type=Path, required=True)
@@ -610,6 +621,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="resume the deterministic schedule from an existing checkpoint",
     )
+    run.add_argument("--allow-exec-agents", action="store_true", help="allow trusted workspace agent commands")
     run.add_argument(
         "--allow-exec-evaluators",
         action="store_true",
@@ -712,10 +724,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="refuse to run unless the workspace has an intact preregistration record",
     )
 
-    subparsers.add_parser(
+    mcp = subparsers.add_parser(
         "mcp",
         help="serve RunEconomy as Model Context Protocol tools over stdio",
     )
+
+    mcp.add_argument("--root", type=Path, default=Path.cwd(), help="root for tool path arguments")
+    mcp.add_argument("--doctor-endpoint", nargs=2, metavar=("BASE_URL", "KEY_ENV"), action="append",
+                     default=[], help="permitted doctor endpoint and credential variable (use - for anonymous)")
 
     ci_summary = subparsers.add_parser(
         "ci-summary", help="render a result as a Markdown verdict table, optionally as a PR comment"
@@ -750,6 +766,7 @@ def _build_parser() -> argparse.ArgumentParser:
         proxy,
         audit,
         quick,
+        verify,
         ci_summary,
         patch_command,
         freeze_command,
@@ -772,17 +789,9 @@ def _api_key(environment_name: str | None) -> str | None:
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
-    temporary = path.with_name(path.name + ".tmp")
     try:
-        temporary.write_text(
-            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        temporary.replace(path)
+        atomic_write(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     except OSError as exc:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise ExperimentValidationError(f"cannot write {path}: {exc}") from exc
 
 
@@ -1440,8 +1449,11 @@ def _run_capture_proxy(args: argparse.Namespace) -> int:
             "payload_capture": args.payload_capture,
             "redaction": RedactionPolicy(hooks=tuple(load_redaction_hook(spec) for spec in args.redact)),
         }
+        capture_notice = "Full payload capture stores prompts and model outputs locally. Use --payload-capture digest_only for hashes."
         if args.attempt:
-            code, capture = run_agent_under_capture(command, target, recorder_options=options)
+            if args.payload_capture == "full":
+                print(capture_notice, file=sys.stderr)
+            code, capture = run_agent_under_capture(command, target, recorder_options=options, allow_all_routes=args.allow_all_routes)
             if capture.reason:
                 print(f"RunEconomy proxy · {capture.reason}", file=sys.stderr)
             exit_code = 128 - code if code < 0 else code
@@ -1461,11 +1473,13 @@ def _run_capture_proxy(args: argparse.Namespace) -> int:
         signals = (signal.SIGINT, signal.SIGTERM)
         previous = {sig: signal.signal(sig, request_stop) for sig in signals}
         try:
-            proxy = CaptureProxy(target, recorder, port=8767 if args.port is None else args.port).start()
+            proxy = CaptureProxy(target, recorder, allow_all_routes=args.allow_all_routes, port=8767 if args.port is None else args.port).start()
             try:
                 # In --json mode stdout is reserved for the single result object.
                 notice = sys.stderr if _json_mode(args) else sys.stdout
                 print(f"RunEconomy proxy · OPENAI_BASE_URL={proxy.base_url}", file=notice, flush=True)
+                if args.payload_capture == "full":
+                    print(capture_notice, file=sys.stderr)
                 print(
                     f"Recording to {args.record}. Press Ctrl-C to finish and flush the session.",
                     file=notice,
@@ -1538,6 +1552,36 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_audit(report)
             return 0
+        if args.command == "quick-verify":
+            # Check the evaluator permission before creating the output, so a
+            # refused run leaves nothing behind and can be retried as-is.
+            from .comparison import _load_evaluator
+            from .evaluators import is_executable_evaluator
+
+            evaluator_kind, evaluator_value = _load_evaluator(args.evaluator)
+            if not args.allow_exec_evaluators and (
+                evaluator_kind == "script" or is_executable_evaluator(evaluator_value)
+            ):
+                raise ExperimentValidationError(
+                    "review the executable evaluator and pass --allow-exec-evaluators"
+                )
+            try:
+                args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+            except OSError as exc:
+                raise ExperimentValidationError(f"cannot create quick-verify output: {exc}") from exc
+            workspace = args.output / "workspace"
+            create_agent_workspace(
+                output=workspace, baseline_command=args.baseline, candidate_command=args.candidate,
+                dataset_path=args.dataset, evaluator_path=args.evaluator,
+            )
+            flags = ["--allow-exec-agents"]
+            if args.allow_exec_evaluators:
+                flags.append("--allow-exec-evaluators")
+            if _json_mode(args):
+                flags.append("--json")
+            else:
+                print("Directional comparison on exploratory tasks. Use fresh held-out tasks for a frozen CI decision.", flush=True)
+            return main(["experiment", "run", str(workspace), "--output", str(args.output / "results"), *flags])
         if args.command == "quick-compare":
             return _quick_compare(args)
         if args.command == "proxy":
@@ -1546,7 +1590,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "mcp":
             from .mcp_server import serve_stdio
 
-            return serve_stdio()
+            return serve_stdio(root=args.root, doctor_endpoints=dict(args.doctor_endpoint))
 
         if args.command == "ci-summary":
             from .ci import post_pull_request_comment, render_summary
@@ -1895,6 +1939,8 @@ def main(argv: list[str] | None = None) -> int:
             if threshold is None:
                 threshold = saved_gates.get("min_completed_rate", NEW_MIN_COMPLETED_RATE)
             result = run_comparison(
+                allow_exec_agents=True,  # Both commands are explicit CLI inputs.
+                allow_exec_evaluators=args.allow_exec_evaluators,
                 baseline_command=args.baseline,
                 candidate_command=args.candidate,
                 dataset_path=args.dataset,
@@ -2122,7 +2168,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.format == "json"
                 else _format_validation_report(report, args.manifest)
             )
-            return 0 if report["status"] == "runnable" else 2 if report["status"] == "invalid" else 1
+            return workspace_lifecycle.validation_exit_code(report["status"])
 
         if args.experiment_command == "plan":
             if args.examples:
@@ -2139,7 +2185,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.format == "json"
                 else _format_experiment_plan(planning)
             )
-            return 2 if planning["state"] == "blocked" else 1 if planning["state"] == "needs_design_input" else 0
+            return workspace_lifecycle.plan_exit_code(planning["state"])
 
         if args.experiment_command == "patch":
             operations = load_patch_file(args.patch_file) if args.patch_file else []
@@ -2190,13 +2236,17 @@ def main(argv: list[str] | None = None) -> int:
                   f"{len(outcome['locks']['additional_files'])} additional file(s).")
             for item in outcome["unlocked_inputs"]:
                 print(f"Not digest-locked: {item['field']}: {item['reason']}")
+            for warning in outcome.get("security_warnings", []):
+                print(f"SECURITY WARNING: {warning['message']}", file=sys.stderr)
             if outcome["unknown_fields"]:
                 print("Unknown preregistration fields: " + ", ".join(outcome["unknown_fields"]))
             print("Patches are now refused; any change needs a new workspace.")
             print(f"What to do next: run `{outcome['next_command']}`.")
             return 0
 
-        freeze_state = require_intact_freeze(args.manifest, require_frozen=args.require_frozen)
+        freeze_state = workspace_lifecycle.require_runnable(
+            args.manifest, require_frozen=args.require_frozen
+        ).as_dict()
         result_path, artifacts_path = _result_output_path(args.output)
         preregistration = (
             {
@@ -2219,6 +2269,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result = run_comparison(
                     **run_args,
+                    allow_exec_agents=args.allow_exec_agents,
+                    allow_exec_evaluators=args.allow_exec_evaluators,
                     observers=_metrics_observers(args),
                     output_path=result_path,
                     artifacts_dir=artifacts_path,
@@ -2273,6 +2325,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run_experiment(
             manifest,
             client,
+            allow_exec_evaluators=args.allow_exec_evaluators,
             checkpoint_path=checkpoint,
             resume=args.resume,
             attempt_economics=(

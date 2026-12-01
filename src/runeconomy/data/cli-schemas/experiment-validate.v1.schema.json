@@ -26,7 +26,8 @@
           "enum": [
             "not_frozen",
             "intact",
-            "drifted"
+            "drifted",
+            "invalid"
           ]
         }
       },

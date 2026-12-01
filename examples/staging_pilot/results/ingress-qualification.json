@@ -1,0 +1,29 @@
+{
+  "gateway_sha256": "8bf10654a3ba87b056d5338feecb2a1cd13aa82a59e1205d65a25fd289c8451f",
+  "checks": [
+    "authentication",
+    "tenant routing",
+    "credential stripping",
+    "partial stream delivery",
+    "candidate selection",
+    "uncorrelated baseline",
+    "three-failure circuit",
+    "expiry",
+    "wrong-tenant policy",
+    "malformed policy fallback"
+  ],
+  "direct": {
+    "requests": 128,
+    "workers": 4,
+    "requests_per_second": 3275.76,
+    "median_ms": 1.074,
+    "p95_ms": 1.849
+  },
+  "via_ingress": {
+    "requests": 128,
+    "workers": 4,
+    "requests_per_second": 3242.26,
+    "median_ms": 1.184,
+    "p95_ms": 1.863
+  }
+}

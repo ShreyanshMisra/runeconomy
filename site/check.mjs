@@ -212,7 +212,7 @@ if (release?.date !== "2026-11-14" || release?.dateLabel !== "November 14, 2026"
   failures.push("0.2.0a2 release date differs from the GitHub release");
 }
 const currentRelease = articles.find((article) => article.slug === "release-0-2-0");
-const preparedRelease = articles.find((article) => article.slug === "release-0-3-0");
+const preparedRelease = articles.find((article) => article.slug === "release-0-4-0");
 if (preparedRelease?.releaseVersion !== siteConfig.currentVersion || preparedRelease?.status !== "Prepared release") {
   failures.push("current release article is not the prepared package release");
 }
