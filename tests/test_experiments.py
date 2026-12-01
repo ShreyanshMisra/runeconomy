@@ -455,7 +455,7 @@ class ExperimentTests(unittest.TestCase):
             "kind": "command",
             "argv": ["not-a-real-runeconomy-command"],
         }
-        result = run_experiment(ExperimentManifest.from_dict(payload), _FakeClient())
+        result = run_experiment(ExperimentManifest.from_dict(payload), _FakeClient(), allow_exec_evaluators=True)
         self.assertEqual(result["decision"]["status"], "invalid")
         self.assertEqual(len(result["evaluator_errors"]), len(result["trials"]))
         self.assertTrue(
@@ -468,7 +468,7 @@ class ExperimentTests(unittest.TestCase):
             "kind": "python",
             "callable": "tests.test_experiments:flaky_rubric",
         }
-        result = run_experiment(ExperimentManifest.from_dict(payload), _FakeClient())
+        result = run_experiment(ExperimentManifest.from_dict(payload), _FakeClient(), allow_exec_evaluators=True)
         self.assertEqual(len(result["evaluator_errors"]), 1)
         self.assertEqual(result["decision"]["status"], "invalid")
         self.assertEqual(result["decision"]["checks"][0]["name"], "evaluator_integrity")

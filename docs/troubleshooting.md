@@ -65,6 +65,46 @@ or replay context, then re-import and initialize in a fresh directory.
 Validate that workspace against the saved doctor report. Executable evaluators
 require manual review and explicit `--allow-exec-evaluators` opt-in.
 
+## "review the agent commands and pass --allow-exec-agents"
+
+Running an agent-process workspace executes its baseline and candidate
+commands. Read them in `manifest.json`, then add `--allow-exec-agents` to
+`experiment run`. The MCP argument is `allow_exec_agents` and the GitHub Action
+input is `allow-exec-agents`. Executable evaluators need the separate
+`--allow-exec-evaluators`.
+
+## An agent cannot authenticate after upgrading to 0.4.0
+
+Agents, executable evaluators and `proxy --attempt` children no longer inherit
+your whole environment. Name each credential variable the child needs:
+
+```bash
+RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY runeconomy experiment run \
+  experiment/ --output results/ --allow-exec-agents
+```
+
+Use a comma-separated list for several names. See [privacy](privacy.md) for
+the variables that are always passed.
+
+## The proxy returns 403 or 400
+
+- `runeconomy_proxy_origin` (403): the request had an `Origin` header or a
+  `Host` other than the proxy's own loopback address (`127.0.0.1:PORT`,
+  `localhost:PORT` or `[::1]:PORT`). Point the client at the printed base URL.
+  Docker host names and other bind addresses are refused.
+- `runeconomy_proxy_route` (403): the route is outside the inference profile.
+  If you trust the deployment and need another route, start the proxy with
+  `--allow-all-routes`.
+- `runeconomy_proxy_path` (400): the path contained `..` or encoded traversal.
+
+## `experiment freeze` refuses an external path
+
+A dataset, evaluator or workspace file reference resolved outside the workspace
+and its project root (the nearest directory with `.git`). Move the file into
+the project, or name it with `--lock` to freeze it as an acknowledged external
+input. The record then lists it under `external_paths`, and the command reports
+a `security_warnings` entry.
+
 ## Backend capabilities are unsupported or unknown
 
 Save a read-only diagnosis, then validate against it:

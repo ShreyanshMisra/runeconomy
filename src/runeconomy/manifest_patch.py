@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from .private_files import atomic_write
 from . import __version__
 from .experiments import ExperimentManifest, ExperimentValidationError
 from .workspaces import load_workspace, validate_agent_manifest
@@ -274,15 +275,9 @@ def _manifest_bytes(manifest: Mapping[str, Any]) -> bytes:
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
-    temporary = path.with_name(path.name + ".tmp")
     try:
-        with temporary.open("wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
+        atomic_write(path, content)
     except OSError as exc:
-        temporary.unlink(missing_ok=True)
         raise ManifestPatchError(f"cannot write {path}: {exc}") from exc
 
 
@@ -391,20 +386,11 @@ def patch_workspace(
         )
     if not operations and not repin:
         raise ManifestPatchError("no patch operations were supplied")
-    if (workspace / PREREGISTRATION_FILE).exists():
-        raise ManifestPatchError(
-            f"{workspace} is frozen ({PREREGISTRATION_FILE} exists); a frozen contract "
-            "cannot change. Create a new workspace for a new design.",
-            error_code="runeconomy.workspace.frozen",
-        )
+    from .workspace_lifecycle import require_patchable
+
+    # Frozen and unresolved workspaces refuse patches (workspace lifecycle).
+    require_patchable(workspace)
     descriptor, manifest = load_workspace(workspace)
-    if descriptor.get("generation_status") != "runnable":
-        raise ManifestPatchError(
-            f"{workspace} is unresolved; supply the missing evidence-backed values in the "
-            "source evidence and run `runeconomy experiment init` again. Patching cannot "
-            "make an unresolved workspace runnable.",
-            error_code="runeconomy.workspace.unresolved",
-        )
     mode = str(descriptor.get("mode"))
     manifest_path = workspace / "manifest.json"
     before_bytes = manifest_path.read_bytes()

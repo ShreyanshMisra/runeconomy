@@ -30,16 +30,20 @@ inputs:
     description: Create or update one verdict comment on the triggering pull request.
     required: false
     default: "true"
+  allow-exec-agents:
+    description: Allow reviewed workspace agent commands. Use only with trusted code.
+    required: false
+    default: "false"
   allow-exec-evaluators:
     description: Allow python and command evaluators declared by the manifest.
     required: false
     default: "false"
   runeconomy-version:
     description: >-
-      Package specifier to install, for example "runeconomy==0.3.0". Use "."
-      to install the checked-out repository.
+      Package specifier to install, for example "runeconomy==0.4.0". The default
+      (empty) installs RunEconomy from the action's own source directory.
     required: false
-    default: runeconomy==0.3.0
+    default: ""
   python-version:
     description: Python version for the RunEconomy runner.
     required: false
@@ -68,7 +72,7 @@ runs:
       shell: bash
       env:
         SPEC: ${{ inputs.runeconomy-version }}
-      run: python -m pip install --disable-pip-version-check --quiet "$SPEC"
+      run: python -m pip install --disable-pip-version-check --quiet "${SPEC:-$GITHUB_ACTION_PATH}"
 
     - name: Run experiment
       id: run
@@ -77,10 +81,14 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
         OUTPUT: ${{ inputs.output }}
         MODE: ${{ inputs.mode }}
+        ALLOW_AGENTS: ${{ inputs.allow-exec-agents }}
         ALLOW_EXEC: ${{ inputs.allow-exec-evaluators }}
       run: |
         set -euo pipefail
+        help=$(runeconomy experiment run --help)
+        [[ "$help" == *"--allow-exec-agents"* ]] || { echo "::error::Installed CLI lacks agent execution controls"; exit 1; }
         flags=(--json)
+        if [ "$ALLOW_AGENTS" = "true" ]; then flags+=(--allow-exec-agents); fi
         case "$MODE" in
           frozen) flags+=(--require-frozen) ;;
           compatibility) ;;
@@ -98,6 +106,7 @@ runs:
         RESULT: ${{ steps.run.outputs.result }}
         MODE: ${{ inputs.mode }}
         COMMENT: ${{ inputs.comment }}
+        RUNECONOMY_TRUSTED_GITHUB_API: ${{ github.api_url }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail

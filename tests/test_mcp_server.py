@@ -16,9 +16,9 @@ from tests.test_planning import _complete_planning
 
 
 class _Client:
-    def __init__(self) -> None:
+    def __init__(self, root: Path) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "runeconomy", "mcp"],
+            [sys.executable, "-m", "runeconomy", "mcp", "--root", str(root)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -54,6 +54,16 @@ class _Client:
 
 
 class MCPProtocolTests(unittest.TestCase):
+    def test_handshake_requires_both_messages_in_order(self) -> None:
+        server = RunEconomyMCPServer()
+        call = {"id": 2, "method": "tools/call", "params": {"name": "analyze", "arguments": {}}}
+        server.handle({"method": "notifications/initialized"})
+        self.assertIn("error", server.handle(call))
+        server.handle({"id": 1, "method": "initialize"})
+        self.assertIn("error", server.handle(call))
+        server.handle({"method": "notifications/initialized"})
+        self.assertIn("result", server.handle(call))
+
     def test_initialize_list_and_unknown_method(self) -> None:
         server = RunEconomyMCPServer()
         init = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
@@ -74,6 +84,8 @@ class MCPProtocolTests(unittest.TestCase):
 
     def test_wrongly_typed_arguments_are_tool_errors(self) -> None:
         server = RunEconomyMCPServer()
+        server.handle({"id": 1, "method": "initialize"})
+        server.handle({"method": "notifications/initialized"})
         response = server.handle(
             {
                 "jsonrpc": "2.0",
@@ -102,7 +114,7 @@ class MCPGoldenPathTests(unittest.TestCase):
             )
             workspace = str(root / "experiment")
             agent = f"{sys.executable} {root / 'agent.py'}"
-            client = _Client()
+            client = _Client(root)
             try:
                 client.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
                 client.notify("notifications/initialized")
@@ -136,7 +148,7 @@ class MCPGoldenPathTests(unittest.TestCase):
                 plan = client.tool("plan_experiment", manifest=workspace)
                 self.assertEqual(plan["structuredContent"]["state"], "ready_to_freeze")
 
-                run_args = {"manifest": workspace, "output": str(root / "results"), "require_frozen": True}
+                run_args = {"manifest": workspace, "output": str(root / "results"), "require_frozen": True, "allow_exec_agents": True, "allow_exec_evaluators": True}
                 estimate = client.tool("run_experiment", **run_args)["structuredContent"]
                 self.assertEqual(estimate["status"], "approval_required")
                 self.assertFalse(estimate["executed"])

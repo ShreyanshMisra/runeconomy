@@ -16,6 +16,10 @@ Each experiment reports `verified`, `regression`, `inconclusive` or `invalid`.
 To verify a speedup, the run must clear the declared identity, completion,
 task-quality and performance checks.
 
+## Staging gateway preview
+
+Run a tool-calling agent against two local serving configurations through a Rust ingress. The tester guide includes a credential-free fixture, measured Q8 and Q4 results, a replica-routing comparison, and canary rollback instructions. [Staging pilot guide](docs/staging-pilot.md)
+
 ## What a faster workflow can mean
 
 | Frozen experiment | Workflow latency | Verdict and deciding evidence |
@@ -44,7 +48,7 @@ synthetic requests against a deterministic localhost server and needs no GPU
 or API key.
 
 ```bash
-python -m pip install runeconomy==0.3.0
+python -m pip install runeconomy==0.4.0
 runeconomy tutorial init ./runeconomy-tutorial
 runeconomy tutorial serve
 ```
@@ -85,6 +89,19 @@ point your agent at the printed URL, run a workflow, and press Ctrl-C. The termi
 and `session.audit.html` show observed usage, estimated opportunities, affected
 calls, and a command to prepare a comparison. For an existing capture run
 `runeconomy audit session.jsonl`.
+
+For a directional comparison of two reviewed agent commands, supply exploratory
+tasks and the evaluator that scores a completed workflow:
+
+```bash
+runeconomy quick-verify --baseline "$BASELINE_COMMAND" --candidate "$CANDIDATE_COMMAND" \
+  --dataset tasks.json --evaluator evaluator.json --output first-comparison
+```
+
+The output directory contains a workspace and paired results. Executable
+evaluators require `--allow-exec-evaluators`. To promote a change to a CI
+gate, prepare a workspace with fresh held-out tasks, review the plan, and
+freeze before running it. Workspace agent runs require `--allow-exec-agents`. To pass application configuration or provider credentials to a reviewed child process, set `RUNECONOMY_PASSTHROUGH_ENV` to a comma-separated list of environment variable names.
 
 For static replay with an explicit design, start the proxy in your private directory:
 

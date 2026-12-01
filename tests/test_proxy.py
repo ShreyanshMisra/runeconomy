@@ -273,6 +273,19 @@ def _run_concurrent_streams(test, server, base_url, headers):
 
 
 class ProxyTests(unittest.TestCase):
+    def test_proxy_rejects_unapproved_requests_before_forwarding(self):
+        with TemporaryDirectory() as directory, _upstream() as (server, upstream):
+            with _capture(upstream, Path(directory) / "session.jsonl") as base_url:
+                for path, headers in (
+                    ("/private", {}),
+                    ("/v1/chat/completions", {"Origin": "http://example.invalid"}),
+                    ("/v1/chat/completions", {"Host": "example.invalid"}),
+                ):
+                    with self.subTest(path=path, headers=headers), _connection(base_url) as connection:
+                        connection.request("POST", path, b"{}", headers)
+                        self.assertEqual(connection.getresponse().status, 403)
+                self.assertFalse(server.forwarded)
+
     def test_stream_forwards_partial_event_and_keeps_telemetry_off_path(self):
         with TemporaryDirectory() as directory, _upstream() as (server, upstream):
             record = Path(directory) / "session.jsonl"

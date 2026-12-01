@@ -84,6 +84,8 @@ class LabAgentTests(unittest.TestCase):
         dataset, evaluator = _workspace(root)
         with patch.dict(os.environ, {**self.environment, "RUNECONOMY_REPO_ROOT": str(root / "repo")}):
             return run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {AGENT} {baseline}",
                 candidate_command=f"{sys.executable} {AGENT} {candidate}",
                 dataset_path=dataset,

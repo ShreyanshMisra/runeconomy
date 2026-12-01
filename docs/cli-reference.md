@@ -20,11 +20,20 @@ where documented.
 | `runeconomy experiment plan --examples` | Show the 40-pair and 180-pair examples and the prospective FP8 vs BF16 design. |
 | `runeconomy experiment patch experiment/ --set PATH=JSON` | Change manifest fields with validation and a provenance entry, with no hand-editing. |
 | `runeconomy experiment freeze experiment/` | Lock digests and gates and write `preregistration.json`. |
-| `runeconomy experiment run experiment/ --output results/` | Execute the workspace and preserve durable results. |
+| `runeconomy experiment run experiment/ --output results/ [--allow-exec-agents] [--allow-exec-evaluators]` | Execute the workspace and preserve durable results. Agent-process workspaces require `--allow-exec-agents`. |
+| `runeconomy quick-verify --baseline CMD --candidate CMD --dataset tasks.json --evaluator eval.json --output DIR` | Run a directional comparison of two trusted commands. Creates `DIR/workspace` and `DIR/results`. Not a frozen decision. |
 | `runeconomy experiment report results/result.json --output report.html --open` | Render the evidence-derived report. |
 | `runeconomy support-bundle experiment/ --output runeconomy-support.zip` | Create a local privacy-minimized diagnostic archive. |
-| `runeconomy mcp` | Serve the workflow as MCP tools over stdio, with an approval step before execution. [MCP server](mcp.md). |
+| `runeconomy mcp [--root DIR] [--doctor-endpoint BASE_URL KEY_ENV]` | Serve the workflow as MCP tools over stdio, with an approval step before execution. `--root` confines tool paths (default: the current directory). `--doctor-endpoint` is repeatable, and the `doctor` tool requires it (`-` for an anonymous endpoint). [MCP server](mcp.md). |
 | `runeconomy ci-summary results/result.json` | Render the Markdown verdict table used by the GitHub Action. |
+
+Execution consent is explicit. `experiment run` on an agent-process workspace
+needs `--allow-exec-agents`. Executable evaluators need
+`--allow-exec-evaluators` in every mode, including `compare` and
+`quick-verify`. `compare` and `quick-verify` treat their explicit
+`--baseline` and `--candidate` commands as consent for the agents only.
+Agents and evaluators run with an allowlisted environment. Name credentials in
+`RUNECONOMY_PASSTHROUGH_ENV` to pass them through.
 
 `experiment validate --json` emits structured issues for coding agents and CI.
 `--doctor-report doctor.json` applies a saved read-only capability diagnosis
@@ -35,6 +44,9 @@ object with a versioned `output_schema` on stdout. Failures print the
 `runeconomy.cli.error.v1` object on stderr. `runeconomy schema` lists the
 contracts. `experiment patch` and `experiment freeze` change and lock a
 workspace without hand-editing JSON. [JSON contracts, patch and freeze](json-contracts-patch-freeze.md).
+
+The proxy forwards only inference routes unless you pass `--allow-all-routes`
+on a trusted deployment. See [the capture guide](proxy.md).
 
 Proxy capture accepts `--token-resolution background\|on_close\|off`,
 `--payload-capture full\|digest_only` and repeatable `--redact module:function`.

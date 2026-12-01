@@ -346,7 +346,7 @@ class InterruptedStreamTests(unittest.TestCase):
             io.BytesIO(b'{"error":"busy"}'),
         )
         client = VLLMClient("https://private.invalid", startup_retry_seconds=30)
-        with patch("urllib.request.urlopen", side_effect=error):
+        with patch("runeconomy.safe_http._transport", side_effect=error):
             with self.assertRaises(VLLMHTTPError) as caught:
                 client.tokenize_chat({"model": "example/model", "messages": []})
         self.assertEqual(caught.exception.status, 429)
@@ -374,7 +374,7 @@ class InterruptedStreamTests(unittest.TestCase):
         )
         with (
             patch(
-                "urllib.request.urlopen",
+                "runeconomy.safe_http._transport",
                 side_effect=[error, Response(b'{"tokens":[1,2,3]}')],
             ),
             patch("runeconomy.startup.StartupRetry.wait", autospec=True),

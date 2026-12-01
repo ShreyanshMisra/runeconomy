@@ -227,6 +227,8 @@ json.dump({"success": request["output_text"].strip() == request["task"]["expecte
                 encoding="utf-8",
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,

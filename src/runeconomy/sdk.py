@@ -13,10 +13,10 @@ from .proxy import import_proxy_session
 from .backends import discover_vllm_capabilities
 from .detectors import diagnose_result
 from .experiments import ExperimentManifest, ExperimentValidationError
-from .freeze import verify_freeze
 from .models import Trace, TraceValidationError
 from .planning import plan_experiment, worked_examples
 from .workspaces import resolve_static_manifest, validate_experiment_artifact
+from .workspace_lifecycle import lock_status
 
 __all__ = ["audit_session", "parse_cost_model", "import_proxy_session", "inspect_backend", "analyze_path", "validate_path", "plan_experiment", "worked_examples"]
 
@@ -56,11 +56,9 @@ def _require_trusted_evaluators(
         )
 
 def _freeze_state(path: Path) -> dict[str, Any]:
-    try:
-        state = verify_freeze(path)
-    except ExperimentValidationError:
-        return {"status": "drifted", "record_sha256": None}
-    return {"status": state["status"], "record_sha256": state["record_sha256"]}
+    # ``invalid`` (a record that cannot be read or verified) is distinct from
+    # ``drifted`` (a locked digest changed); both make validation invalid.
+    return lock_status(path).summary()
 
 
 def analyze_path(path: Path) -> dict:

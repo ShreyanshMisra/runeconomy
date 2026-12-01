@@ -212,6 +212,8 @@ json.dump({'success': success, 'score': float(success), 'details': {}}, sys.stdo
                 clear=False,
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=(
                         f"{sys.executable} {AGENT} --metadata-position prefix"
                     ),
@@ -259,6 +261,8 @@ json.dump({'success': success, 'score': float(success), 'details': {}}, sys.stdo
                 clear=False,
             ):
                 result = run_comparison(
+                    allow_exec_agents=True,
+                    allow_exec_evaluators=True,
                     baseline_command=(
                         f"{sys.executable} {AGENT} --metadata-position prefix"
                     ),

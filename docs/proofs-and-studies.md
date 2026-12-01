@@ -145,3 +145,5 @@ runeconomy experiment validate bundles/heldout/workspaces/p3-heldout
 
 To re-execute, use `deploy/modal_phase7.py` with the bundle. That gives new
 evidence on the same design. It does not repeat the one-shot proof.
+
+[Protocols for the next external-agent studies](external-agent-studies.md)

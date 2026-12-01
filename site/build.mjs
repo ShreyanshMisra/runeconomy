@@ -49,6 +49,14 @@ const referencePages = [
     kind: "guide",
   },
   {
+    route: "staging-pilot",
+    source: "docs/staging-pilot.md",
+    title: "Run a staging gateway pilot",
+    description: "Compare two serving configurations on a complete tool workflow, qualify the gateway and rehearse a rollback.",
+    active: "start",
+    kind: "guide",
+  },
+  {
     route: "proxy",
     source: "docs/proxy.md",
     title: "Capture inference through the local proxy",

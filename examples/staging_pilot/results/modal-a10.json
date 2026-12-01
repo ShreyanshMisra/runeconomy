@@ -1,0 +1,64 @@
+{
+  "image": "ghcr.io/ggml-org/llama.cpp@sha256:9657fea0d58c2019f01c090d587ea6cdb42488e2699f58954209c00a6a588d9f",
+  "gpu": "NVIDIA A10G",
+  "work_seconds": 27.001807332,
+  "work_compute_estimate_at_resource_limits_usd": 0.01063655194422144,
+  "summary": {
+    "mode": "local_model",
+    "model": "pilot-model",
+    "candidate_uses_baseline_for_planning": false,
+    "agent": "smolagents.ToolCallingAgent 1.26.0",
+    "arms": {
+      "baseline": {
+        "attempts": 8,
+        "successes": 5,
+        "model_requests": 22,
+        "lookup_calls": 10,
+        "prompt_tokens": 23907,
+        "completion_tokens": 1098,
+        "agent_wall_seconds": 7.292
+      },
+      "candidate": {
+        "attempts": 8,
+        "successes": 8,
+        "model_requests": 16,
+        "lookup_calls": 8,
+        "prompt_tokens": 18327,
+        "completion_tokens": 739,
+        "agent_wall_seconds": 3.625
+      }
+    },
+    "paired_quality": {
+      "method": "exact unconditional non-inferiority test ordered by the Tango paired score",
+      "method_id": "paired_score_exact",
+      "noninferiority_margin": 0.05,
+      "noninferiority_alpha": 0.050000000000000044,
+      "confidence_level": 0.95,
+      "outcome_counts": {
+        "both_success": 5,
+        "both_failure": 0,
+        "candidate_only": 3,
+        "baseline_only": 0
+      },
+      "confidence_interval": null,
+      "interval_note": "this method reports a one-sided lower bound that inverts the exact test; no two-sided interval is preregistered",
+      "paired_count": 8,
+      "candidate_minus_baseline_mean": 0.375,
+      "one_sided_lower_bound": -0.014406347274780275,
+      "noninferiority_p_value": 0.037368739944839476,
+      "rejects_inferiority": true
+    },
+    "scope": "Exploratory synthetic order lookup. No automatic promotion or savings claim."
+  },
+  "deployment": {
+    "engine_sha256": "dcc8e039fe4507ac7e5fd8e97ce105df73405a353580df003abdbc4bd58b8f10",
+    "gateway_sha256": "2f9ebc603e2ed1d500bfd41ed5125b2a83f85dfe3f6f600c6c70b7b2a7366355",
+    "baseline_weights_sha256": "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e",
+    "candidate_weights_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "candidate_speculation": "none",
+    "candidate_planner_baseline": false,
+    "shared_host_seconds": 16.567923294000003,
+    "assumed_host_usd_per_hour": null,
+    "estimated_combined_reservation_usd": null
+  }
+}

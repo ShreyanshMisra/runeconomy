@@ -33,6 +33,7 @@ from typing import Any, Callable, Iterator, Mapping
 from ..backends import BackendProbeError, Capability
 from ..identity import PROVIDER_DECLARED, fingerprint_digest
 from ..startup import StartupRetry
+from ..safe_http import STREAM_MAX_BYTES, SafeHTTPError, safe_urlopen
 from ..vllm import CapturedResponse
 from .base import (
     AdapterProfile,
@@ -326,7 +327,7 @@ class OpenAICompatAdapter:
         deltas: list[dict[str, Any]] = []
         finish_reason: str | None = None
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with safe_urlopen(request, timeout=self.timeout_seconds, max_bytes=STREAM_MAX_BYTES) as response:
                 for event in _events(response):
                     now = self._clock()
                     if responses:
@@ -382,6 +383,10 @@ class OpenAICompatAdapter:
         except urllib.error.HTTPError as exc:
             raise BackendRequestError(
                 f"the OpenAI-compatible API returned HTTP {exc.code}"
+            ) from exc
+        except SafeHTTPError as exc:
+            raise BackendRequestError(
+                f"the OpenAI-compatible API request was refused: {exc}"
             ) from exc
         except (OSError, http.client.HTTPException) as exc:
             raise BackendRequestError(

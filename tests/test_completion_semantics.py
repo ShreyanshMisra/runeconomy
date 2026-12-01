@@ -370,6 +370,8 @@ class EndToEndCommonModeTests(unittest.TestCase):
         )
         dataset.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
         return run_comparison(
+            allow_exec_agents=True,
+            allow_exec_evaluators=True,
             baseline_command=f"{sys.executable} {agent}",
             candidate_command=f"{sys.executable} {agent}",
             dataset_path=dataset,

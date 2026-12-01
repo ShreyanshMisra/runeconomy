@@ -1,10 +1,11 @@
-# RunEconomy 0.3.0 tester guide
+# RunEconomy 0.4.0 tester guide
 
-RunEconomy `0.3.0` adds zero-code capture through `runeconomy proxy`,
+RunEconomy `0.4.0` builds on zero-code capture through `runeconomy proxy`,
 experiments under concurrent load, cost and tail-latency gates, SGLang and
 hosted OpenAI-compatible backends, powered planning, an MCP server, `patch`
 and `freeze`, and a GitHub Action. The
-[0.3.0 release notes](release-notes-0.3.0.md) list every change. RunEconomy
+[0.4.0 release notes](release-notes-0.4.0.md) list every change, including
+what to change when upgrading from 0.3.x. RunEconomy
 remains alpha-stage software for controlled experiments and
 private testing. It is a local CLI and Python package, not a production service
 or general observability platform.
@@ -12,7 +13,7 @@ or general observability platform.
 ## Install
 
 ```bash
-python -m pip install runeconomy==0.3.0
+python -m pip install runeconomy==0.4.0
 runeconomy --version
 runeconomy tutorial init ./runeconomy-tutorial
 runeconomy tutorial serve
@@ -39,7 +40,7 @@ agents run at once. See [the capture guide](proxy.md).
 runeconomy import SOURCE --output evidence.json
 runeconomy experiment init --from-evidence evidence.json --output experiment/
 runeconomy experiment validate experiment/
-runeconomy experiment run experiment/ --output results/
+runeconomy experiment run experiment/ --output results/  # agent-process: add --allow-exec-agents
 runeconomy experiment report results/result.json --output report.html --open
 ```
 

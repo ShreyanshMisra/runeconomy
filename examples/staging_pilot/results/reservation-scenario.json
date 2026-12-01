@@ -1,0 +1,21 @@
+{
+  "basis": "Two dedicated replicas, each reserved for the whole measured pair window. Scenario only.",
+  "arms": {
+    "baseline": {
+      "assumed_replica_usd_per_hour": 1.0,
+      "additional_usd": 0,
+      "reserved_seconds": 45.796033333987,
+      "scenario_total_usd": 0.012721120370551944,
+      "successful_workflows": 4,
+      "scenario_usd_per_success": 0.003180280092637986
+    },
+    "candidate": {
+      "assumed_replica_usd_per_hour": 1.0,
+      "additional_usd": 0,
+      "reserved_seconds": 45.796033333987,
+      "scenario_total_usd": 0.012721120370551944,
+      "successful_workflows": 8,
+      "scenario_usd_per_success": 0.001590140046318993
+    }
+  }
+}

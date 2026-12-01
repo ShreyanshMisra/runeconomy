@@ -159,6 +159,8 @@ class ComparisonTests(unittest.TestCase):
             )
             artifacts = directory / "artifacts"
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -232,6 +234,8 @@ class ComparisonTests(unittest.TestCase):
                 ],
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -290,6 +294,8 @@ class ComparisonTests(unittest.TestCase):
                 ],
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -426,6 +432,8 @@ class ComparisonTests(unittest.TestCase):
                 ],
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -453,6 +461,8 @@ class ComparisonTests(unittest.TestCase):
                 ],
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -560,6 +570,8 @@ class ComparisonTests(unittest.TestCase):
                 ],
             )
             result = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,
@@ -601,6 +613,8 @@ class ComparisonTests(unittest.TestCase):
             with patch("runeconomy.comparison._run_attempt", side_effect=interrupted):
                 with self.assertRaises(KeyboardInterrupt):
                     run_comparison(
+                        allow_exec_agents=True,
+                        allow_exec_evaluators=True,
                         baseline_command=f"{sys.executable} {agent}",
                         candidate_command=f"{sys.executable} {agent}",
                         dataset_path=dataset,
@@ -614,6 +628,8 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(len((artifacts / "attempts.jsonl").read_text().splitlines()), 2)
 
             resumed = run_comparison(
+                allow_exec_agents=True,
+                allow_exec_evaluators=True,
                 baseline_command=f"{sys.executable} {agent}",
                 candidate_command=f"{sys.executable} {agent}",
                 dataset_path=dataset,

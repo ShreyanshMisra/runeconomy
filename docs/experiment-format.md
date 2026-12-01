@@ -159,7 +159,8 @@ Initialization reports the limiting gates before execution.
 
 Declare the method in `acceptance.task_success_method` before execution. For
 static replay, `paired_score_exact` requires manifest schema `0.2` or later.
-For agent-process experiments, use
+Running an agent-process experiment needs `--allow-exec-agents`, and
+executable evaluators need `--allow-exec-evaluators`. For agent-process experiments, use
 [agent manifest schema 0.3](closed-loop-comparison.md).
 
 Run `runeconomy experiment plan experiment/` to see the recommended sample.

@@ -21,7 +21,7 @@ class EvaluatorTests(unittest.TestCase):
         exact = evaluate_output(
             {"kind": "exact", "expected": "READY", "case_sensitive": False},
             " ready\n",
-            {},
+            {}, allow_exec=True,
         )
         regex = evaluate_output(
             {
@@ -30,7 +30,7 @@ class EvaluatorTests(unittest.TestCase):
                 "flags": ["IGNORECASE"],
             },
             "CHECK_DEPLOYMENTS.",
-            {},
+            {}, allow_exec=True,
         )
         self.assertTrue(exact.success)
         self.assertTrue(regex.success)
@@ -45,8 +45,8 @@ class EvaluatorTests(unittest.TestCase):
                 "additionalProperties": False,
             },
         }
-        self.assertTrue(evaluate_output(spec, '{"action":"rollback"}', {}).success)
-        failed = evaluate_output(spec, '{"action":"wait"}', {})
+        self.assertTrue(evaluate_output(spec, '{"action":"rollback"}', {}, allow_exec=True).success)
+        failed = evaluate_output(spec, '{"action":"wait"}', {}, allow_exec=True)
         self.assertFalse(failed.success)
         self.assertEqual(failed.details["reason"], "schema_mismatch")
 
@@ -57,7 +57,7 @@ class EvaluatorTests(unittest.TestCase):
                 "callable": "tests.test_evaluators:local_rubric",
             },
             "PASS",
-            {"expected": "PASS"},
+            {"expected": "PASS"}, allow_exec=True,
         )
         command_result = evaluate_output(
             {
@@ -69,7 +69,7 @@ class EvaluatorTests(unittest.TestCase):
                 ],
             },
             "PASS",
-            {},
+            {}, allow_exec=True,
         )
         self.assertTrue(python_result.success)
         self.assertTrue(command_result.success)
@@ -84,7 +84,7 @@ class EvaluatorTests(unittest.TestCase):
                 ],
             },
             None,
-            {},
+            {}, allow_exec=True,
         )
         self.assertFalse(result.success)
         self.assertEqual(result.details["reason"], "no_output_text")
@@ -98,7 +98,7 @@ class EvaluatorTests(unittest.TestCase):
             evaluate_output(
                 {"kind": "python", "callable": "not_a_real_module:check"},
                 "PASS",
-                {},
+                {}, allow_exec=True,
             )
 
     def test_missing_command_and_timeout_are_infrastructure_errors(self) -> None:
@@ -106,7 +106,7 @@ class EvaluatorTests(unittest.TestCase):
             evaluate_output(
                 {"kind": "command", "argv": ["not-a-real-runeconomy-command"]},
                 "PASS",
-                {},
+                {}, allow_exec=True,
             )
         with self.assertRaisesRegex(EvaluatorInfrastructureError, "timed out"):
             evaluate_output(
@@ -116,7 +116,7 @@ class EvaluatorTests(unittest.TestCase):
                     "timeout_seconds": 0.01,
                 },
                 "PASS",
-                {},
+                {}, allow_exec=True,
             )
 
 

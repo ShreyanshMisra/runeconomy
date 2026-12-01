@@ -1,0 +1,47 @@
+{
+  "mode": "local_model",
+  "model": "pilot-model",
+  "candidate_uses_baseline_for_planning": true,
+  "agent": "smolagents.ToolCallingAgent 1.26.0",
+  "arms": {
+    "baseline": {
+      "attempts": 8,
+      "successes": 4,
+      "model_requests": 24,
+      "lookup_calls": 12,
+      "prompt_tokens": 25816,
+      "completion_tokens": 1404,
+      "agent_wall_seconds": 25.124
+    },
+    "candidate": {
+      "attempts": 8,
+      "successes": 7,
+      "model_requests": 17,
+      "lookup_calls": 9,
+      "prompt_tokens": 19660,
+      "completion_tokens": 676,
+      "agent_wall_seconds": 11.283
+    }
+  },
+  "paired_quality": {
+    "method": "exact unconditional non-inferiority test ordered by the Tango paired score",
+    "method_id": "paired_score_exact",
+    "noninferiority_margin": 0.05,
+    "noninferiority_alpha": 0.050000000000000044,
+    "confidence_level": 0.95,
+    "outcome_counts": {
+      "both_success": 4,
+      "both_failure": 1,
+      "candidate_only": 3,
+      "baseline_only": 0
+    },
+    "confidence_interval": null,
+    "interval_note": "this method reports a one-sided lower bound that inverts the exact test; no two-sided interval is preregistered",
+    "paired_count": 8,
+    "candidate_minus_baseline_mean": 0.375,
+    "one_sided_lower_bound": -0.014406347274780275,
+    "noninferiority_p_value": 0.03736873994483949,
+    "rejects_inferiority": true
+  },
+  "scope": "Exploratory synthetic order lookup. No automatic promotion or savings claim."
+}

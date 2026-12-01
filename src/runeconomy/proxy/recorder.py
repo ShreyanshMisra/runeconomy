@@ -16,6 +16,7 @@ import re
 import secrets
 import threading
 import time
+from enum import Enum
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,7 @@ from .contract import (
     HEADER_TRACEPARENT,
     HEADER_WORKFLOW_ID,
     OUTCOME_COMPLETED,
+    OUTCOME_UPSTREAM_HTTP_ERROR,
     PROXY_SESSION_VERSION,
     RECORD_EXCHANGE,
     RECORD_SESSION,
@@ -160,6 +162,11 @@ class Observation:
 
     The request path only fills fields and appends chunk references. All
     interpretation happens later on recorder threads.
+
+    The terminal ``outcome`` is write-once: the request path sets it through
+    :meth:`finish`, and the first terminal outcome wins. An exchange that never
+    reached a terminal failure is settled by :meth:`settle` when it is
+    submitted, from its response status.
     """
 
     exchange_id: str
@@ -179,9 +186,29 @@ class Observation:
     status: int | None = None
     response_headers: list[tuple[str, str]] = field(default_factory=list)
     chunks: list[tuple[int, bytes]] = field(default_factory=list)
+    recording_truncated: bool = False
     outcome: str = OUTCOME_COMPLETED
     error: str | None = None
     upstream_retried: bool = False
+    finished: bool = field(default=False, init=False, compare=False)
+
+    def finish(self, outcome: str, error: str | None = None) -> bool:
+        """Set the terminal outcome once. Later calls are ignored and return False."""
+
+        if self.finished:
+            return False
+        self.outcome = outcome
+        self.error = error
+        self.finished = True
+        return True
+
+    def settle(self) -> str:
+        """Finish an exchange with no terminal failure from its response status."""
+
+        if not self.finished:
+            failed = self.status is not None and self.status >= 400
+            self.finish(OUTCOME_UPSTREAM_HTTP_ERROR if failed else OUTCOME_COMPLETED, self.error)
+        return self.outcome
 
 
 def _canonical(value: Any) -> str:
@@ -263,6 +290,21 @@ class _Stop:
     summary: dict[str, Any]
 
 
+class RecorderState(Enum):
+    """``NEW -> STARTING -> RUNNING -> CLOSING -> CLOSED``.
+
+    A failed start returns to ``NEW``. ``start`` and ``close`` are serialized,
+    so a close issued during a start waits for it. Observations are accepted
+    until ``CLOSING``; later ones are counted as ``observations_after_close``.
+    """
+
+    NEW = "new"
+    STARTING = "starting"
+    RUNNING = "running"
+    CLOSING = "closing"
+    CLOSED = "closed"
+
+
 class SessionRecorder:
     """Persist capture evidence as an append-only JSONL session."""
 
@@ -325,8 +367,9 @@ class SessionRecorder:
         self._writer: threading.Thread | None = None
         self._handle: Any = None
         self._flushed = threading.Event()
-        self._closed = threading.Event()
-        self._closing = False
+        # Serializes start() and close(); ``_state`` itself is guarded by _lock.
+        self._lifecycle_lock = threading.Lock()
+        self._state = RecorderState.NEW
         self._deferred: list[tuple[Callable[..., dict[str, Any]], tuple[Any, ...]]] = []
         self._futures: list[Future[Any]] = []
         self._probe_scheduled = False
@@ -347,12 +390,37 @@ class SessionRecorder:
     # -- lifecycle -------------------------------------------------------
 
     @property
+    def state(self) -> RecorderState:
+        with self._lock:
+            return self._state
+
+    @property
     def started(self) -> bool:
-        return self._writer is not None
+        return self.state not in (RecorderState.NEW, RecorderState.STARTING)
+
+    def _transition(self, expected: RecorderState, target: RecorderState) -> None:
+        with self._lock:
+            if self._state != expected:
+                raise RecorderError(
+                    f"recorder cannot move from {self._state.value} to {target.value}"
+                )
+            self._state = target
 
     def start(self) -> "SessionRecorder":
-        if self._writer is not None:
-            raise RecorderError("recorder already started")
+        with self._lifecycle_lock:
+            with self._lock:
+                if self._state != RecorderState.NEW:
+                    raise RecorderError("recorder already started")
+                self._state = RecorderState.STARTING
+            try:
+                self._open()
+            except BaseException:
+                self._transition(RecorderState.STARTING, RecorderState.NEW)
+                raise
+            self._transition(RecorderState.STARTING, RecorderState.RUNNING)
+        return self
+
+    def _open(self) -> None:
         try:
             descriptor = os.open(
                 self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
@@ -367,7 +435,6 @@ class SessionRecorder:
             target=self._run, name="runeconomy-recorder", daemon=True
         )
         self._writer.start()
-        return self
 
     def next_identity(self) -> tuple[int, str]:
         with self._lock:
@@ -382,9 +449,10 @@ class SessionRecorder:
     def submit(self, observation: Observation) -> bool:
         """Queue an observation without blocking. Returns False if it was dropped."""
 
+        observation.settle()
         with self._lock:
             self.counters["exchanges_observed"] += 1
-            if self._closing:
+            if self._state in (RecorderState.CLOSING, RecorderState.CLOSED):
                 self.counters["observations_after_close"] += 1
                 return False
             if self._pending_observations >= self.max_pending:
@@ -398,15 +466,29 @@ class SessionRecorder:
         return True
 
     def close(self, *, resolution_timeout: float = 120.0) -> dict[str, Any]:
-        """Drain observations, finish token resolution and write the close record."""
+        """Drain observations, finish token resolution and write the close record.
 
-        if self._writer is None:
-            raise RecorderError("recorder was not started")
-        with self._lock:
-            if self._closing:
-                self._closed.wait()
-                return dict(self.counters)
-            self._closing = True
+        Closing twice returns the final counters again; a concurrent close
+        waits for the first one to finish.
+        """
+
+        with self._lifecycle_lock:
+            with self._lock:
+                if self._state == RecorderState.CLOSED:
+                    return dict(self.counters)
+                if self._state != RecorderState.RUNNING:
+                    raise RecorderError(
+                        "recorder was not started"
+                        if self._state == RecorderState.NEW
+                        else "recorder cannot close from " + self._state.value
+                    )
+                self._state = RecorderState.CLOSING
+            summary = self._drain(resolution_timeout)
+            self._transition(RecorderState.CLOSING, RecorderState.CLOSED)
+            return summary
+
+    def _drain(self, resolution_timeout: float) -> dict[str, Any]:
+        assert self._writer is not None
         self._queue.put(_FLUSH)
         self._flushed.wait()
         if self.token_resolution == "on_close":
@@ -425,8 +507,8 @@ class SessionRecorder:
         self._queue.put(_Stop(summary))
         self._writer.join()
         self._client.close()
-        self._closed.set()
-        return dict(self.counters)
+        with self._lock:
+            return dict(self.counters)
 
     # -- writer thread ---------------------------------------------------
 
@@ -468,7 +550,14 @@ class SessionRecorder:
                 if isinstance(item, Observation):
                     with self._lock:
                         self._pending_observations -= 1
-                    self._record_observation(item)
+                    if item.recording_truncated:
+                        with self._lock:
+                            self.counters["record_errors"] += 1
+                        self._write({"record_type": RECORD_EXCHANGE, "session_id": self.session_id,
+                                     "exchange_id": item.exchange_id, "sequence": item.sequence,
+                                     "record_error": "response_capture_truncated", "outcome": "record_error"})
+                    else:
+                        self._record_observation(item)
                 elif isinstance(item, dict):
                     self._write(item)
             except Exception as exc:  # noqa: BLE001 - recording must not die

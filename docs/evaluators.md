@@ -10,7 +10,9 @@ completion, never as a silent pass or fail.
 Kinds that run local code or contact a network judge (`python`, `command`,
 `pytest`, `braintrust`, `inspect_ai`, `llm_judge`, and `promptfoo` with `python`
 assertions) are *executable*. A static run accepts them only with
-`--allow-exec-evaluators`, and `experiment freeze` lists them under
+`--allow-exec-evaluators`, and that check is enforced inside the evaluator
+itself, so it applies in every mode (`experiment run`, `compare`,
+`quick-verify`, MCP and the Action). `experiment freeze` lists them under
 `unlocked_inputs` because the code they reach is not digest-locked.
 
 ## Built-in kinds
@@ -38,6 +40,10 @@ copy. Exit 0 is success and exit 1 is task failure. Any other pytest exit is
 an infrastructure error: interrupted, internal error, usage error, or no tests
 collected. `tests_field` selects per-task node IDs. The score is the passed
 fraction.
+
+Restrictions: `workdir` must stay inside the attempt directory. A node ID from
+a task cannot start with `-` or `@` or escape the working copy. `args` accepts
+only `-q`, `-x`, `-v`, `-vv`, `-k EXPR`, `--maxfail N` and test paths.
 
 ### `tool_trajectory`
 
@@ -100,6 +106,13 @@ Task fields are the template variables, and a `file://` Python assertion's
   `icontains-any`, `icontains-all`, `regex`, `starts-with`, `is-json` (with an
   optional schema), `contains-json` and `python`
 - `not-` forms of every type
+
+Python assertions run in a separate isolated interpreter. `{{var}}`
+placeholders are not substituted into Python assertion code. Read task
+variables through `context["vars"]`. A `file://` assertion file resolves
+relative to the evaluator spec's directory (or the experiment manifest
+directory), and a path that escapes it is refused. Child processes get the
+restricted environment described in [privacy](privacy.md).
 
 Types that do not map onto a deterministic per-attempt pass/fail are rejected
 rather than approximated. These include `llm-rubric`, `similar`, `cost` and

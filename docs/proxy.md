@@ -1,7 +1,7 @@
 # Capture inference through the local proxy
 
 `runeconomy proxy` captures requests from an OpenAI-compatible client by
-changing its base URL. The proxy requires RunEconomy 0.3.0 or newer.
+changing its base URL. The proxy requires RunEconomy 0.3.0 or newer. The access rules below apply from 0.4.0.
 Use a private directory outside version control. Full capture records request
 and response bodies, including prompts and model output. For an existing local
 vLLM server, run:
@@ -35,6 +35,26 @@ summary. SIGTERM also drains the session. In the final `session_close` record,
 `token_resolution_incomplete_at_close` can leave prompt tokens unknown.
 Check import capabilities and recapture if the missing data affects the
 comparison. Each session starts with a new file.
+
+## Who can reach the proxy, and which routes it forwards
+
+The proxy accepts only requests whose `Host` is its own loopback address
+(`127.0.0.1:PORT`, `localhost:PORT` or `[::1]:PORT`) and that carry no `Origin`
+header. Anything else gets `403` with `runeconomy_proxy_origin`. This blocks
+DNS-rebinding and browser requests. Reaching the proxy through a Docker host
+name or another bind address is refused. A path containing `..` or encoded
+traversal gets `400`.
+
+Only inference routes are forwarded: the POST OpenAI and Anthropic routes in
+the wire contract, `GET`/`HEAD` `/v1/models`, `/version`, `/metrics` and
+`/health`, and `POST` `/tokenize` and `/detokenize`. Other routes get `403`
+with `runeconomy_proxy_route`. Pass `--allow-all-routes` to forward everything
+on a deployment you trust.
+
+A response larger than 16 MiB, or more than 65536 chunks, still streams to the
+client in full. The exchange is recorded with
+`record_error: "response_capture_truncated"` and the proxy reports a capture
+gap, so check the summary before importing.
 
 ## Audit a capture and prepare a comparison
 
@@ -214,6 +234,11 @@ individually and set each wrapper's serving upstream:
 runeconomy proxy --upstream http://127.0.0.1:8000 --attempt -- python agent.py
 ```
 
+The child receives an allowlisted environment, not a copy of yours. Variables
+such as `OPENAI_API_KEY` are not passed unless named in
+`RUNECONOMY_PASSTHROUGH_ENV`. For a hosted upstream, run
+`RUNECONOMY_PASSTHROUGH_ENV=OPENAI_API_KEY runeconomy proxy --upstream URL --attempt -- python agent.py`.
+
 The wrapper needs the runner's attempt environment. It uses an ephemeral
 loopback port, preserves the child exit code, writes the capture session in the
 attempt directory and exports an OpenInference trace for the runner. An
@@ -233,6 +258,8 @@ Add `--redact package.module:function` to apply a trusted local function
 with signature `hook(part, value) -> value`. The hook receives
 `request_body` or `response_body` and runs after built-in redaction.
 
+Full payload capture is the default, and the proxy prints a notice
+recommending `--payload-capture digest_only` when you do not need bodies.
 `--payload-capture digest_only` omits bodies. Token IDs can still expose
 prompt content when resolution is enabled, even with body redaction or
 digest-only capture. Use digest-only mode together with

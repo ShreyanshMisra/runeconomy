@@ -19,6 +19,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping
 
+from .private_files import atomic_write
+from .child_environment import child_environment
 from .cost_model import summarize_costs
 from .attempt_status import AttemptStatus, AttemptStatusError
 from .completion_policy import (
@@ -33,6 +35,7 @@ from .evaluators import (
     EvaluatorError,
     EvaluatorInfrastructureError,
     evaluate_output,
+    is_executable_evaluator,
     validate_evaluator_spec,
 )
 from .evidence_quality import aggregate_evidence_quality
@@ -126,9 +129,8 @@ def _digest_path(path: Path) -> str:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.write_text(
-        json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    content = json.dumps(value, indent=2, sort_keys=True) + "\n"
+    atomic_write(path, content.encode("utf-8"))
 
 
 def _load_dataset(path: Path) -> list[dict[str, Any]]:
@@ -311,6 +313,24 @@ def _execute_agent(
         return None, stdout, stderr, True
 
 
+class _LoadedEvaluator(tuple):
+    """``(kind, value)`` plus ``root``, the evaluator spec's directory.
+
+    Promptfoo ``file://`` assertions resolve and are confined there. A tuple
+    subclass keeps every existing ``kind, value = evaluator`` unpacking.
+    """
+
+    root: str | None
+
+    def __new__(cls, kind: str, value: Any, root: str | None = None) -> "_LoadedEvaluator":
+        loaded = super().__new__(cls, (kind, value))
+        loaded.root = root
+        return loaded
+
+    def __getnewargs__(self) -> tuple[Any, ...]:  # type: ignore[override]
+        return (self[0], self[1], self.root)
+
+
 def _load_evaluator(path: Path) -> tuple[str, Any]:
     if path.suffix.lower() == ".json":
         try:
@@ -322,7 +342,7 @@ def _load_evaluator(path: Path) -> tuple[str, Any]:
                 f"{path}:{exc.lineno}:{exc.colno}: invalid JSON: {exc.msg}"
             ) from exc
         try:
-            return "spec", validate_evaluator_spec(spec)
+            return _LoadedEvaluator("spec", validate_evaluator_spec(spec), str(path.parent.resolve()))
         except EvaluatorError as exc:
             raise ExperimentValidationError(str(exc)) from exc
     if path.suffix.lower() != ".py" or not path.is_file():
@@ -342,8 +362,11 @@ def _evaluate(
 ) -> dict[str, Any]:
     kind, value = evaluator
     if kind == "spec":
+        root = getattr(evaluator, "root", None)
+        if root is not None:
+            context = {**context, "evaluator_root": root}
         try:
-            return evaluate_output(value, output_text, context).to_dict()
+            return evaluate_output(value, output_text, context, allow_exec=True).to_dict()  # Checked when loading this spec.
         except EvaluatorInfrastructureError:
             raise
         except EvaluatorError as exc:
@@ -352,6 +375,7 @@ def _evaluate(
     try:
         completed = subprocess.run(
             [sys.executable, str(value)],
+            env=child_environment(),
             input=json.dumps(request),
             text=True,
             capture_output=True,
@@ -664,7 +688,8 @@ def _run_attempt(
     prefix = f"{sequence:05d}" if attempt_prefix is None else attempt_prefix
     attempt_id = f"{prefix}-task-{task_suffix}-{variant}-r{repetition:03d}"
     attempt_dir = artifacts_dir / "attempts" / attempt_id
-    attempt_dir.mkdir(parents=True)
+    attempt_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    attempt_dir.mkdir(mode=0o700)
     task_path = attempt_dir / "task.json"
     output_path = attempt_dir / "output.txt"
     stdout_path = attempt_dir / "stdout.txt"
@@ -673,7 +698,7 @@ def _run_attempt(
     status_path = attempt_dir / "status.json"
     normalized_trace_path = attempt_dir / "normalized-trace.json"
     _write_json(task_path, task)
-    environment = os.environ.copy()
+    environment = child_environment()
     environment.update(
         {
             "RUNECONOMY_TASK_PATH": str(task_path.resolve()),
@@ -1570,6 +1595,8 @@ def run_comparison(
     metric_gates: list[Mapping[str, Any]] | None = None,
     observers: Any = (),
     attempt_economics: Any = None,
+    allow_exec_agents: bool = False,
+    allow_exec_evaluators: bool = False,
 ) -> dict[str, Any]:
     """Execute and compare two real agent commands on paired tasks.
 
@@ -1582,6 +1609,8 @@ def run_comparison(
     and cost seams; neither changes the frozen design.
     """
 
+    if not allow_exec_agents:
+        raise ExperimentValidationError("review the agent commands and pass --allow-exec-agents")
     if repetitions <= 0:
         raise ExperimentValidationError("repetitions must be positive")
     if order not in {"randomized", "alternating"}:
@@ -1659,6 +1688,8 @@ def run_comparison(
     workdir_identity = _workdir_identity(workdir)
     tasks = _load_dataset(dataset_path)
     evaluator = _load_evaluator(evaluator_path)
+    if not allow_exec_evaluators and (evaluator[0] == "script" or is_executable_evaluator(evaluator[1])):
+        raise ExperimentValidationError("review the executable evaluator and pass --allow-exec-evaluators")
     commands = {
         "baseline": _command(baseline_command, "baseline"),
         "candidate": _command(candidate_command, "candidate"),
