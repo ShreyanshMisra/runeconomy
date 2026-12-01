@@ -215,6 +215,10 @@
     "evidence_grade": null,
     "id": "study-3",
     "kind": "study",
+    "mean_successful_latency_ms": {
+      "baseline": 3136.7162338999997,
+      "candidate": 1378.3134466533334
+    },
     "preregistered": true,
     "pricing": {
       "arms": {
@@ -269,6 +273,16 @@
       "sha256": "sha256:a41c22c47e0d22ee6bea86aedfddf9450ecb834907cb0ce7f7fab9a1d0043c56"
     },
     "schema_version": "0.1",
+    "successful_workflows": {
+      "baseline": {
+        "attempts": 80,
+        "successes": 80
+      },
+      "candidate": {
+        "attempts": 80,
+        "successes": 75
+      }
+    },
     "title": "Study 3 \u00b7 Hosted vs self-hosted order lookups",
     "verdict": "regression"
   }

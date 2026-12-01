@@ -1,32 +1,56 @@
 # Agents
 
-The official RunEconomy skill gives a coding agent the same evidence, privacy,
-authorization, and verdict contract documented in this repository. The
-canonical source is the complete
-[`skills/runeconomy`](../skills/runeconomy/) directory.
+Connect Claude Code, Codex or Cursor to RunEconomy in one command. The agent
+gets the same evidence, privacy, approval and verdict contract documented in
+this repository.
 
-## Install
+## Connect your coding agent
 
-From the project where the agent will operate, run:
+**Option A: MCP server.** Typed tools, no JSON editing, and paid runs wait for
+your approval through a single-use token.
+
+```bash
+claude mcp add runeconomy -- runeconomy mcp
+```
+
+Other clients that launch stdio servers use the command `runeconomy` with the
+argument `mcp`. See the [MCP guide](mcp.md) for `--root` and doctor endpoints.
+
+**Option B: portable agent skill** for Claude Code, Codex and Cursor:
 
 ```bash
 npx skills add ShreyanshMisra/runeconomy --skill runeconomy --all
 ```
+
+Then paste this prompt into your agent:
+
+```text
+Use the RunEconomy skill, read-only first. Inspect my agent's entry point, check serving compatibility with runeconomy doctor, and propose the smallest paired experiment that tests latency and cost without hurting task success. Stop and show me the plan and cost before any paid or held-out run.
+```
+
+The canonical skill source is the complete
+[`skills/runeconomy`](../skills/runeconomy/) directory.
+
+## Installing the skill
 
 The Agent Skills installer places the portable skill for each selected agent.
 Review the paths it prints. For Codex and Claude Code, confirm that each
 installed `SKILL.md` resolves to the same canonical skill directory and includes
 the `references/` files.
 
-The current Agent Skills CLI requires Node.js 22.20 or newer. If `npx` reports
-an engine or `node:util` error, update Node before retrying the same command.
-
 If an agent does not rediscover skills during the current session, tell it to
 read the newly installed `SKILL.md` completely before continuing. Cursor skill
 discovery can vary by version, so use the installer's reported result rather
 than assuming a universal path.
 
-## Bootstrap prompt
+If `npx` reports an engine or `node:util` error, the Agent Skills CLI needs a
+newer Node.js (22.20 or later). Update Node and run the same command again, or
+use the MCP server, which needs only the Python package.
+
+## Detailed bootstrap prompt
+
+Use this longer prompt when you want the agent to integrate RunEconomy into the
+repository's agent entry point as well:
 
 ```text
 Install the official RunEconomy skill for this project by running:
@@ -65,7 +89,7 @@ also states that bundle creation never authorizes upload or public disclosure.
 
 ## One-paste integration flow
 
-1. Paste the bootstrap prompt above into Codex or Claude Code.
+1. Paste the detailed bootstrap prompt above into Codex or Claude Code.
 2. The coding agent installs and reads the complete skill and focused references.
 3. It begins read-only, finds the real agent entry point and preserves existing tracing.
 4. It proposes and adds the runner-only `Attempt.from_environment()` integration and tests normal invocation separately.

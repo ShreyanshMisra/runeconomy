@@ -1,8 +1,8 @@
 # Start with RunEconomy
 
-Move from a clean installation to a quality-gated experiment. The installed
-tutorial works offline. A real experiment requires your evidence and a
-compatible backend.
+Start with a one-workflow audit of your own agent, then move to a
+quality-gated experiment. Everything runs locally. The tutorial also works
+offline, without a GPU or an API key.
 
 ## 1. Install
 
@@ -13,7 +13,41 @@ python -m pip install runeconomy==0.4.0
 runeconomy --version
 ```
 
-## 2. Try the complete workflow locally
+## 2. Audit one agent run
+
+Start the local capture proxy in front of the server or API your agent
+already uses. A trailing `/v1` on the upstream URL is fine.
+
+```bash
+runeconomy proxy --upstream "$OPENAI_BASE_URL" --audit
+```
+
+Set your agent's `OPENAI_BASE_URL` to the loopback URL the proxy prints, run
+one representative workflow, then press Ctrl-C. The terminal and
+`session.audit.html` show observed token usage, estimated opportunities such as
+prefix-cache breaks, repeated tool output, unused tool definitions and
+serialized independent steps, the affected calls, and a command that prepares
+a paired comparison. The upstream can be vLLM, SGLang, llama.cpp's
+`llama-server` or a hosted OpenAI-compatible API.
+
+The session file stores prompts and model output on your machine. Keep it
+private. The [capture guide](proxy.md) covers digest-only capture, the
+accepted routes and wrapping a single agent attempt.
+
+To compare two versions of your agent directly, give `quick-verify` both
+commands, a small exploratory task file and the evaluator that scores a
+finished workflow:
+
+```bash
+runeconomy quick-verify --baseline "python agent_v1.py" --candidate "python agent_v2.py" \
+  --dataset tasks.json --evaluator evaluator.json --output first-comparison
+```
+
+Add `--allow-exec-evaluators` after reviewing a Python, command or pytest
+evaluator. The result is directional. Promote a change to a CI gate with fresh
+held-out tasks and a frozen workspace, as described below.
+
+## 3. Try the complete workflow locally
 
 ```bash
 runeconomy tutorial init ./runeconomy-tutorial
@@ -47,7 +81,7 @@ The proof demo makes no network or GPU calls and does not rerun the consumed
 workload. Read the [complete public proof](public-proof.md) before quoting its
 conditional measurements.
 
-## 3. Check a real vLLM deployment safely
+## 4. Check a real vLLM deployment safely
 
 Start in a new private directory outside version control. Set `VLLM_BASE_URL`
 to the server root and keep its credential in `VLLM_API_KEY` if required.
@@ -67,7 +101,7 @@ For SGLang, add `--backend sglang` and use its server root. For a hosted
 OpenAI-compatible endpoint, use `--backend openai_compat`, its API base URL
 and the name of its credential variable. [Serving backends](backends.md).
 
-## 4. Choose your experiment mode
+## 5. Choose your experiment mode
 
 - **Static replay** runs captured requests against baseline and candidate
   serving configurations. Choose it for questions such as how prompt layout
@@ -119,7 +153,7 @@ runeconomy experiment init --mode agent-process \
   --dataset tasks.json --evaluator evaluator.py --output experiment/
 ```
 
-## 5. Validate the inputs and review the plan
+## 6. Validate the inputs and review the plan
 
 ```bash
 runeconomy experiment validate experiment/ --doctor-report doctor.json
@@ -135,7 +169,7 @@ runnable workspace, use `experiment patch` to record design changes.
 Planning estimates sample size and cost before execution. Review the commands,
 evaluator, gates, private output locations and any design issues it reports.
 
-## 6. Run and open the report
+## 7. Run and open the report
 
 ```bash
 runeconomy experiment run experiment/ --output results/
@@ -154,7 +188,7 @@ name them in `RUNECONOMY_PASSTHROUGH_ENV` (comma-separated), for example
 For a held-out test, freeze the reviewed design before running and add
 `--require-frozen` to the run command. [Patch and freeze guide](json-contracts-patch-freeze.md).
 
-## 7. Read the verdict
+## 8. Read the verdict
 
 - `verified` means declared quality and performance criteria passed.
 - `regression` means a declared candidate guardrail failed.
@@ -165,7 +199,7 @@ For a held-out test, freeze the reviewed design before running and add
 Cache reuse, token reductions, TTFT, and latency remain conditional observations
 unless the declared quality and performance gates make the claim eligible.
 
-## 8. Prepare a privacy-minimized support artifact
+## 9. Prepare a privacy-minimized support artifact
 
 If setup or execution fails, record the displayed `runeconomy.*` error code and
 create a local support bundle:

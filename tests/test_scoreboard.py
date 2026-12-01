@@ -55,6 +55,19 @@ class ScoreboardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_cards([path], Path(raw))
 
+    def test_page_rounds_display_values_and_lists_study_3(self) -> None:
+        import re
+
+        page = render_markdown(build_cards(RECORDS, ROOT), "https://github.com/ShreyanshMisra/runeconomy")
+        table = page.split("\n## ", 1)[0]
+        self.assertIn("| [Study 3](https://runeconomy.com/study-3/)", table)
+        self.assertIn("100% → 93.8%", table)
+        self.assertIn("$0.251 → $0.748 (+198%)", table)
+        self.assertIn("exact 95% interval 43.7% to 64.0%, below the 80% floor", page)
+        self.assertIsNone(re.search(r"\d\.\d{5,}", page), "unrounded value on the scoreboard page")
+        for card in ("proof-3", "proof-4", "study-3"):
+            self.assertIn(f"](../site/assets/cards/{card}.png)", page)
+
 
 if __name__ == "__main__":
     unittest.main()

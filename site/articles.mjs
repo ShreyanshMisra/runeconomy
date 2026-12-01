@@ -9,7 +9,7 @@ export const articles = [
     status: "Canonical proof",
     thumbnail: "/assets/thumbnails/proof.png",
     thumbnailAlt: "Stable and changing prompt blocks leading to a result not verified verdict",
-    rail: true,
+    rail: false,
   },
   {
     slug: "proof-2",
@@ -23,7 +23,7 @@ export const articles = [
     dateLabel: "November 25, 2026",
     thumbnail: "/assets/thumbnails/proof.png",
     thumbnailAlt: "A favorable measured result stopped by a decisive invalid verdict",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-2-0a2",
@@ -37,7 +37,7 @@ export const articles = [
     dateLabel: "November 14, 2026",
     thumbnail: "/assets/thumbnails/release.png",
     thumbnailAlt: "A terminal beside a structured experiment report",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-2-0a3",
@@ -50,7 +50,7 @@ export const articles = [
     releaseVersion: "0.2.0a3",
     thumbnail: "/assets/thumbnails/release-alpha.png",
     thumbnailAlt: "A report layout marked as an alpha release",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-2-0",
@@ -63,7 +63,7 @@ export const articles = [
     releaseVersion: "0.2.0",
     thumbnail: "/assets/thumbnails/release.png",
     thumbnailAlt: "Evidence flowing through a controlled experiment into a gated report",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-2-1",
@@ -76,7 +76,7 @@ export const articles = [
     releaseVersion: "0.2.1",
     thumbnail: "/assets/thumbnails/release.png",
     thumbnailAlt: "A local diagnostic archive containing allowlisted JSON summaries",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-2-2",
@@ -89,7 +89,7 @@ export const articles = [
     releaseVersion: "0.2.2",
     thumbnail: "/assets/thumbnails/release.png",
     thumbnailAlt: "Separate evidence, execution, task outcome and performance eligibility records",
-    rail: true,
+    rail: false,
   },
   {
     slug: "release-0-4-0",
@@ -115,7 +115,7 @@ export const articles = [
     releaseVersion: "0.3.0",
     thumbnail: "/assets/thumbnails/release.png",
     thumbnailAlt: "Evidence flowing through a controlled experiment into a gated report",
-    rail: true,
+    rail: false,
   },
   {
     slug: "how-it-works",
@@ -139,7 +139,7 @@ export const articles = [
     status: "Current guide",
     thumbnail: "/assets/thumbnails/doctor.png",
     thumbnailAlt: "A read-only capability grid with supported and unknown states",
-    rail: true,
+    rail: false,
     primaryPage: true,
   },
   {
@@ -152,7 +152,34 @@ export const articles = [
     status: "Official skill",
     thumbnail: "/assets/thumbnails/agents.png",
     thumbnailAlt: "A skill document connected to a command-line terminal",
-    rail: true,
+    rail: false,
     primaryPage: true,
   },
 ];
+
+// Pages outside the article list that the home page features.
+export const featuredPages = [
+  {
+    slug: "study-3",
+    route: "study-3",
+    title: "Hosted DeepSeek vs self-hosted Qwen: faster, and three times the cost per success",
+    description: "Self-hosting was 1.75 s faster on shared successes, failed 5 of 80 tasks and cost $0.748 against $0.251 per 1,000 successful workflows.",
+    type: "Study",
+    status: "Study 3",
+    thumbnail: "/assets/cards/study-3.png",
+    thumbnailAlt: "Study 3 decision card with a regression verdict",
+  },
+  {
+    slug: "proofs",
+    route: "proofs",
+    title: "When FP8 wins and when tool pruning breaks the agent",
+    description: "Proof 3 verified a 27% latency cut with every task passing. Proof 4 blocked a change that halved latency and dropped task success to 54%.",
+    type: "Proof report",
+    status: "Proofs 3 and 4",
+    thumbnail: "/assets/cards/proof-3.png",
+    thumbnailAlt: "Proof 3 decision card with a verified verdict",
+  },
+];
+
+// The home page rail, in display order. Older release notes live on /changelog/.
+export const homeRail = ["study-3", "proofs", "how-it-works", "release-0-4-0"];

@@ -2,14 +2,24 @@
 
 Each card restates one frozen RunEconomy decision record. Proof cards
 were preregistered and executed once. Each study identifies its design.
-Every number links back to its record and digest.
+Every number links back to its record and digest. Displayed values are
+rounded. The linked JSON records keep full precision.
 Latency is measured on successful workflows only, so a regression card
 can show lower latency for the attempts that still succeeded.
 
-| Card | Intervention | Verdict | Task success (base → cand.) | p95 successful-workflow latency (ms) | $ per 1k successful |
+| Card | Intervention | Verdict | Task success (base → cand.) | Successful-workflow latency | $ per 1k successful workflows |
 | --- | --- | --- | --- | --- | --- |
-| [Proof 3](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-3-decision.json) | BF16 weights versus vLLM online fp8_per_tensor quantization (one GPU per variant) | **verified** | 100% → 100% | 2,254 → 1,625 | 0.0647 → 0.0481 |
-| [Proof 4](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-4-decision.json) | Remove the repository-search tool and answer directly (same model and server) | **regression** | 100% → 54% | 1,642 → 670 | not gated |
+| [Proof 3](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-3-decision.json) | BF16 weights versus vLLM online fp8_per_tensor quantization (one GPU per variant) | **verified** | 100% → 100% | p95 2,254 → 1,625 ms | $0.065 → $0.048 (−26%) |
+| [Proof 4](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-4-decision.json) | Remove the repository-search tool and answer directly (same model and server) | **regression** | 100% → 54% | p95 1,642 → 670 ms | not gated (blocked) |
+| [Study 3](https://runeconomy.com/study-3/) | Hosted DeepSeek to self-hosted Qwen on one Modal A10G (model and serving stack changed together) | **regression** | 100% → 93.8% | mean 3.14 → 1.38 s | $0.251 → $0.748 (+198%) |
+
+<div class="card-gallery">
+
+![Proof 3 decision card, verdict verified](../site/assets/cards/proof-3.png)
+![Proof 4 decision card, verdict regression](../site/assets/cards/proof-4.png)
+![Study 3 decision card, verdict regression](../site/assets/cards/study-3.png)
+
+</div>
 
 ## Proof 3: verified
 
@@ -33,7 +43,7 @@ Claim boundary:
 - **Intervention:** Remove the repository-search tool and answer directly (same model and server)
 - **Environment:** vllm 0.34.0 on NVIDIA L40S
 - **Workload:** 100 pairs, sequential at concurrency 1
-- **Decisive gate:** `candidate_minimum_task_success`. Required task_outcome gate 'candidate_minimum_task_success' failed: observed [0.43741157986647183,0.6401566470205877], threshold 0.8. Performance evidence is ineligible for a claim.
+- **Decisive gate:** `candidate_minimum_task_success`. Required task_outcome gate 'candidate_minimum_task_success' failed: exact 95% interval 43.7% to 64.0%, below the 80% floor. Performance evidence is ineligible for a claim.
 - Share the card as [SVG](https://runeconomy.com/assets/cards/proof-4.svg) or [PNG](https://runeconomy.com/assets/cards/proof-4.png).
 - **Record:** [`docs/proof-records/proof-4-decision.json`](https://github.com/ShreyanshMisra/runeconomy/blob/main/docs/proof-records/proof-4-decision.json) `sha256:59ac25c5d43e4c2a79beb96ab701599890c0aadd65ee01303b47b5d56fa842ca`
 
