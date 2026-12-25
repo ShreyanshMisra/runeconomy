@@ -97,6 +97,7 @@ def _collect_candidates(files: Iterable[Path], root: Path = ROOT) -> list[Candid
                 parents[child] = parent
         relative = path.relative_to(root).as_posix()
         sources[relative] = source
+        lines = source.split("\n")
         for node in ast.walk(tree):
             answer = _owner(node, parents)
             if answer is None:
@@ -109,12 +110,15 @@ def _collect_candidates(files: Iterable[Path], root: Path = ROOT) -> list[Candid
                 provisional.append(
                     Candidate("string_literal", node.value, relative, answer)
                 )
-            elif isinstance(node, ast.Call):
-                segment = ast.get_source_segment(source, node)
+            elif isinstance(node, ast.Call) and node.lineno == node.end_lineno:
+                # ast.get_source_segment splits the whole file on every call.
+                segment = (
+                    lines[node.lineno - 1]
+                    .encode()[node.col_offset : node.end_col_offset]
+                    .decode()
+                )
                 if (
-                    isinstance(segment, str)
-                    and 18 <= len(segment) <= 140
-                    and "\n" not in segment
+                    18 <= len(segment) <= 140
                     and "\r" not in segment
                     and not segment.startswith(("print(", "assert "))
                 ):
