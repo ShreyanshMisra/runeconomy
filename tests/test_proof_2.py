@@ -101,38 +101,41 @@ class Proof2WorkloadTests(unittest.TestCase):
         cls.builder = _load(
             "proof_2_builder", ROOT / "scripts" / "build_proof_2_workload.py"
         )
+        # One build takes seconds, and these tests only read its output.
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.output = Path(directory.name) / "proof-2"
+        cls.record = cls.builder.build(cls.output)
 
     def test_builder_creates_disjoint_stratified_splits(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "proof-2"
-            record = self.builder.build(output)
-            self.assertEqual(record["status"], "draft_heldout_not_frozen")
-            self.assertEqual(record["splits"]["pilot"]["task_count"], 5)
-            self.assertEqual(record["splits"]["calibration"]["task_count"], 40)
-            self.assertEqual(record["splits"]["draft_heldout_pool"]["task_count"], 240)
-            self.assertEqual(
-                record["splits"]["draft_heldout_pool"]["family_counts"],
-                {"call_expression": 120, "string_literal": 120},
+        output, record = self.output, self.record
+        self.assertEqual(record["status"], "draft_heldout_not_frozen")
+        self.assertEqual(record["splits"]["pilot"]["task_count"], 5)
+        self.assertEqual(record["splits"]["calibration"]["task_count"], 40)
+        self.assertEqual(record["splits"]["draft_heldout_pool"]["task_count"], 240)
+        self.assertEqual(
+            record["splits"]["draft_heldout_pool"]["family_counts"],
+            {"call_expression": 120, "string_literal": 120},
+        )
+        task_ids: list[set[str]] = []
+        for name in ("pilot", "calibration", "draft-heldout"):
+            payload = json.loads(
+                (output / f"{name}-tasks.json").read_text(encoding="utf-8")
             )
-            task_ids: list[set[str]] = []
-            for name in ("pilot", "calibration", "draft-heldout"):
-                payload = json.loads(
-                    (output / f"{name}-tasks.json").read_text(encoding="utf-8")
+            ids = {task["task_id"] for task in payload["tasks"]}
+            families = {task["family"] for task in payload["tasks"]}
+            self.assertTrue(
+                all(
+                    len(task["answer_choices"]) == 4
+                    and len(set(task["answer_choices"])) == 4
+                    for task in payload["tasks"]
                 )
-                ids = {task["task_id"] for task in payload["tasks"]}
-                families = {task["family"] for task in payload["tasks"]}
-                self.assertTrue(
-                    all(
-                        len(task["answer_choices"]) == 4
-                        and len(set(task["answer_choices"])) == 4
-                        for task in payload["tasks"]
-                    )
-                )
-                self.assertEqual(families, {"call_expression", "string_literal"})
-                task_ids.append(ids)
-            self.assertFalse(task_ids[0] & task_ids[1])
-            self.assertFalse(task_ids[0] & task_ids[2])
-            self.assertFalse(task_ids[1] & task_ids[2])
+            )
+            self.assertEqual(families, {"call_expression", "string_literal"})
+            task_ids.append(ids)
+        self.assertFalse(task_ids[0] & task_ids[1])
+        self.assertFalse(task_ids[0] & task_ids[2])
+        self.assertFalse(task_ids[1] & task_ids[2])
 
     def test_candidates_have_one_search_match_and_simple_owner(self) -> None:
         files = self.builder._source_files()
@@ -151,29 +154,27 @@ class Proof2WorkloadTests(unittest.TestCase):
             )
 
     def test_generated_evaluator_accepts_only_exact_answer(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "proof-2"
-            self.builder.build(output)
-            tasks = json.loads(
-                (output / "pilot-tasks.json").read_text(encoding="utf-8")
-            )["tasks"]
-            evaluator = output / "pilot-evaluator.py"
-            answers_source = evaluator.read_text(encoding="utf-8")
-            namespace: dict[str, object] = {}
-            prefix = answers_source.split("\n\nrequest =", 1)[0]
-            exec(prefix, namespace)
-            answers = namespace["ANSWERS"]
-            assert isinstance(answers, dict)
-            task_id = tasks[0]["task_id"]
-            self.assertIn(answers[task_id], tasks[0]["answer_choices"])
-            completed = subprocess.run(
-                [sys.executable, str(evaluator)],
-                input=json.dumps({"task_id": task_id, "output_text": answers[task_id]}),
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-            self.assertTrue(json.loads(completed.stdout)["success"])
+        output = self.output
+        tasks = json.loads(
+            (output / "pilot-tasks.json").read_text(encoding="utf-8")
+        )["tasks"]
+        evaluator = output / "pilot-evaluator.py"
+        answers_source = evaluator.read_text(encoding="utf-8")
+        namespace: dict[str, object] = {}
+        prefix = answers_source.split("\n\nrequest =", 1)[0]
+        exec(prefix, namespace)
+        answers = namespace["ANSWERS"]
+        assert isinstance(answers, dict)
+        task_id = tasks[0]["task_id"]
+        self.assertIn(answers[task_id], tasks[0]["answer_choices"])
+        completed = subprocess.run(
+            [sys.executable, str(evaluator)],
+            input=json.dumps({"task_id": task_id, "output_text": answers[task_id]}),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertTrue(json.loads(completed.stdout)["success"])
 
 
 class SnapshotPreflightTests(unittest.TestCase):

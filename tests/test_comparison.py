@@ -33,7 +33,7 @@ behavior = task.get("candidate_behavior") if variant == "candidate" else None
 if behavior == "infrastructure_failure":
     raise SystemExit(7)
 if behavior == "timeout":
-    time.sleep(1)
+    time.sleep(10)
 
 # A real stateful two-step workflow: step 2 reads step 1's persisted output.
 state = attempt / "step-1-state.txt"
@@ -245,7 +245,7 @@ class ComparisonTests(unittest.TestCase):
                 workdir=directory,
                 repetitions=1,
                 order="alternating",
-                timeout_seconds=0.1,
+                timeout_seconds=3,
                 min_task_success_rate=0.0,
             )
 

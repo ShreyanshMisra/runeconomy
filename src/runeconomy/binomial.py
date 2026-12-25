@@ -105,6 +105,7 @@ def binomial_cdf(successes: int, trials: int, probability: float) -> float:
     return min(1.0, max(0.0, value))
 
 
+@lru_cache(maxsize=65536)
 def inverse_binomial_cdf(successes: int, trials: int, target: float) -> float:
     """Invert the binomial CDF in ``probability`` using monotone bisection."""
 

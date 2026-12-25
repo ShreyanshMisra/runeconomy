@@ -183,7 +183,7 @@ with Attempt.from_environment() as attempt:
     task = json.loads(attempt.task_path.read_text())
     if task.get("sleep"):
         attempt.application_failure(stage="execution", code="declared_before_timeout")
-        time.sleep(1)
+        time.sleep(10)
     attempt.output_path.write_text(task["expected"], encoding="utf-8")
     spans = [{
         "traceId": "trace-id", "spanId": "step-1",
@@ -238,7 +238,7 @@ json.dump({"success": request["output_text"].strip() == request["task"]["expecte
                 workdir=directory,
                 repetitions=1,
                 order="alternating",
-                timeout_seconds=0.2,
+                timeout_seconds=3,
                 min_task_success_rate=0.0,
             )
             statuses = [attempt["status"] for attempt in result["attempts"]]

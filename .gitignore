@@ -35,3 +35,15 @@ docs/drafts/
 
 # Rust gateway build output
 gateway/target/
+
+# Secrets, logs and local agent files
+*.pem
+*.key
+*.p8
+node_modules/
+.vercel/
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+.codex/
+.playwright-mcp/

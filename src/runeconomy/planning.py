@@ -10,7 +10,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Mapping
 
-from .binomial import binomial_lower_bound
+from .binomial import binomial_lower_bound, binomial_upper_bound
 from .completion_policy import (
     CompletionPolicy,
     CompletionPolicyError,
@@ -166,19 +166,24 @@ def _paired_feasibility(
     best_lower = best["one_sided_lower_bound"]
     max_baseline_only = None
     scenarios = []
+    tail = (1.0 - confidence) / 2.0
 
     def minimum_pairs(baseline_only: int) -> int | None:
-        for candidate_pairs in range(max(1, baseline_only), 5001):
-            outcomes = [(True, False)] * baseline_only + [
-                (True, True)
-            ] * (candidate_pairs - baseline_only)
-            candidate_statistics = _paired_success_statistics(
-                outcomes, confidence=confidence
-            )
-            candidate_lower = candidate_statistics["one_sided_lower_bound"]
-            if candidate_lower is not None and candidate_lower >= -margin:
-                return candidate_pairs
-        return None
+        # With no candidate-only outcomes the paired lower bound is minus the
+        # baseline-only upper bound, which only shrinks as pairs are added.
+        def passes_at(count: int) -> bool:
+            return -binomial_upper_bound(baseline_only, count, tail) >= -margin
+
+        low, high = max(1, baseline_only), 5000
+        if not passes_at(high):
+            return None
+        while low < high:
+            middle = (low + high) // 2
+            if passes_at(middle):
+                high = middle
+            else:
+                low = middle + 1
+        return low
 
     minimum_pairs_by_baseline_only = {
         str(baseline_only): minimum_pairs(baseline_only)
